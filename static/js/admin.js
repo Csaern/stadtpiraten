@@ -1,0 +1,860 @@
+// Verwaltung: Meldungen, Entnommen, Artikel, Räume, Nutzer und Teams. Welche Reiter jemand sieht, bestimmen die Teams.
+import { S, api, reload, attempt, h, fill, svg, toast, byId, can, AREA_LABELS, boxLabel, boxTitle, boxRoomId, shelvesIn, levelsOf, categoryName, lentOf, availableOf, lowStock, locTag, stepper, openDialog, field } from './core.js';
+import { shelfFront } from './room2d.js';
+import { roomStage } from './stage.js';
+
+const SHELF = { depth: 0.6, minWidth: 0.5, maxWidth: 8 }; // Tiefe wie in room3d.js, Länge je Regal
+const WALL = { thickness: 0.12 }; // wie in room3d.js
+const TABS = { meldungen: ['Meldungen', tabMeldungen], entnommen: ['Entnommen', tabEntnommen], artikel: ['Artikel', tabArtikel], lager: ['Räume', tabLager], nutzer: ['Nutzer', tabNutzer] };
+
+export function viewAdmin(main, rest) {
+  const allowed = Object.keys(TABS).filter(can);
+  const active = allowed.includes(rest) ? rest : allowed[0];
+  const body = h('div', {});
+  main.append(
+    h('h1', {}, 'Verwaltung'),
+    h('nav', { class: 'tabs', 'aria-label': 'Bereiche der Verwaltung' }, allowed.map((key) =>
+      h('a', { href: `#verwaltung/${key}`, 'aria-current': key === active ? 'page' : null }, TABS[key][0]))),
+    body);
+  return TABS[active][1](body);
+}
+
+// Raum, der in Lager-Editor und Artikelformular gerade gewählt ist
+let adminRoomId = null;
+function activeRoom() {
+  if (!byId(S.rooms, adminRoomId)) adminRoomId = S.rooms[0]?.id ?? null;
+  return byId(S.rooms, adminRoomId);
+}
+const roomOptions = () => S.rooms.map((room) => h('option', { value: String(room.id) }, room.name));
+
+// Aufklappbarer Abschnitt, merkt sich offen/zu über Neuzeichnen hinweg
+function fold(key, openSet, forceOpen, summary, content) {
+  const element = h('details', { class: 'fold', open: forceOpen || openSet.has(key) }, h('summary', {}, summary), content);
+  element.addEventListener('toggle', () => { if (!forceOpen) element.open ? openSet.add(key) : openSet.delete(key); });
+  return element;
+}
+
+const number = (input, fallback = 0) => (input.value === '' || Number.isNaN(Number(input.value)) ? fallback : Number(input.value));
+
+function boxSelect(value, roomId) {
+  return h('select', { value: value ?? '' },
+    h('option', { value: '' }, 'Keine Kiste'),
+    shelvesIn(roomId).map((shelf) => h('optgroup', { label: `Regal ${shelf.name}` },
+      S.boxes.filter((box) => box.shelf_id === shelf.id).map((box) => h('option', { value: String(box.id) }, boxLabel(box.id))))));
+}
+
+function categorySelect(value) {
+  return h('select', { value: value ?? '' },
+    h('option', { value: '' }, 'Keine Kategorie'),
+    S.categories.map((category) => h('option', { value: String(category.id) }, category.name)));
+}
+
+// ---------- Entnommen: wer hat was gerade ----------
+// Wer hat was aus welchem Raum: nach Raum gruppiert, eingeklappt, filterbar nach Raum, Objekt und Person
+function tabEntnommen(body) {
+  const filter = { room: '', item: '', user: '' };
+  const opened = new Set();
+  const out = h('div', {});
+  const roomFilter = h('select', { class: 'compact', 'aria-label': 'Raum', onchange: (event) => { filter.room = event.target.value; draw(); } }, h('option', { value: '' }, 'Alle Räume'), roomOptions());
+  const userFilter = h('select', { class: 'compact', 'aria-label': 'Person', onchange: (event) => { filter.user = event.target.value; draw(); } });
+  const itemFilter = h('input', { class: 'grow', type: 'search', placeholder: 'Objekt suchen', 'aria-label': 'Objekt suchen', oninput: (event) => { filter.item = event.target.value.trim().toLowerCase(); draw(); } });
+
+  const draw = () => {
+    // Personen mit Entnahmen; nach einer Zuweisung kann jemand dazukommen
+    const people = [...new Map(S.holdings.map((entry) => [entry.user_id, entry.user_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    if (filter.user && !people.some(([id]) => String(id) === filter.user)) filter.user = '';
+    fill(userFilter, h('option', { value: '' }, 'Alle Personen'), people.map(([id, name]) => h('option', { value: String(id) }, name)));
+    userFilter.value = filter.user;
+    const filtered = Boolean(filter.room || filter.item || filter.user);
+    const lines = S.holdings.map((entry) => ({ entry, item: byId(S.items, entry.item_id) })).filter(({ entry, item }) => item
+      && (!filter.room || item.room_id === Number(filter.room))
+      && (!filter.user || entry.user_id === Number(filter.user))
+      && (!filter.item || `${item.name} ${item.sku} ${categoryName(item)}`.toLowerCase().includes(filter.item)));
+    const groups = S.rooms.map((room) => ({ room, lines: lines.filter(({ item }) => item.room_id === room.id) })).filter((group) => group.lines.length);
+    fill(out, groups.length
+      ? groups.map(({ room, lines: rows }) => fold(room.id, opened, filtered,
+        [room.name, h('span', { class: 'muted' }, `${rows.length} ${rows.length === 1 ? 'Entnahme' : 'Entnahmen'}, ${new Set(rows.map(({ entry }) => entry.user_id)).size} ${new Set(rows.map(({ entry }) => entry.user_id)).size === 1 ? 'Person' : 'Personen'}`)],
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Objekt'), h('th', {}, 'Person'), h('th', { class: 'num' }, 'Menge'), h('th', {}, 'Kategorie'), h('th', {}, 'Kiste'), h('th', {}, ''))),
+          h('tbody', {}, rows.map(({ entry, item }) => h('tr', {},
+            h('td', {}, h('strong', {}, item.name), item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null),
+            h('td', {}, entry.user_name),
+            h('td', { class: 'num' }, `${entry.quantity} ${item.unit}`),
+            h('td', {}, categoryName(item) || '–'),
+            h('td', {}, boxLabel(item.box_id) ? h('span', { class: 'loc' }, boxLabel(item.box_id)) : '–'),
+            h('td', {}, h('button', { class: 'link', type: 'button', onclick: () => openTakeBack(entry, item, draw) }, 'Zurücknehmen')))))))))
+      : h('p', { class: 'muted' }, filtered ? 'Keine Entnahme passt zum Filter.' : 'Zurzeit hat niemand etwas entnommen.'));
+  };
+  body.append(h('div', { class: 'bar' }, roomFilter, itemFilter, userFilter,
+    h('button', { class: 'btn compact', type: 'button', onclick: () => openAssign({ after: draw }) }, 'Gegenstand zuweisen')), out);
+  draw();
+}
+
+// Zuweisen: die Verwaltung bucht einen Gegenstand auf eine Person, als hätte sie ihn selbst entnommen
+function openAssign({ after, userId = null, itemId = null }) {
+  const preset = byId(S.items, itemId);
+  const person = h('select', { value: userId == null ? '' : String(userId) }, h('option', { value: '' }, 'Person wählen'),
+    S.users.map((user) => h('option', { value: String(user.id) }, user.name)));
+  const room = h('select', { value: String(preset?.room_id ?? activeRoom()?.id ?? '') }, roomOptions());
+  const itemHost = h('div', {});
+  const amountHost = h('div', {});
+  let item = null;
+  let amount = null;
+  const drawAmount = () => {
+    const chosen = byId(S.items, Number(item.value));
+    const free = chosen ? availableOf(chosen) : 0;
+    amount = stepper({ value: 1, min: 1, max: Math.max(1, free), label: 'Menge' });
+    fill(amountHost, chosen ? field(`Menge (${free} ${chosen.unit} verfügbar)`, amount) : null);
+  };
+  const drawItems = (value = null) => {
+    const items = S.items.filter((entry) => entry.room_id === Number(room.value));
+    item = h('select', { value: value == null ? '' : String(value), onchange: drawAmount }, h('option', { value: '' }, items.length ? 'Gegenstand wählen' : 'In diesem Raum gibt es keine Artikel'),
+      items.map((entry) => {
+        const free = availableOf(entry);
+        return h('option', { value: String(entry.id), disabled: free < 1 }, `${entry.name}${boxLabel(entry.box_id) ? ` · ${boxLabel(entry.box_id)}` : ''} (${free ? `${free} verfügbar` : 'nicht verfügbar'})`);
+      }));
+    fill(itemHost, field('Gegenstand', item));
+    drawAmount();
+  };
+  room.onchange = () => drawItems();
+  drawItems(preset?.id);
+
+  const save = async () => {
+    if (!person.value) return toast('Wähle zuerst eine Person.', true);
+    if (!item.value) return toast('Wähle zuerst einen Gegenstand.', true);
+    const chosen = byId(S.items, Number(item.value));
+    const who = byId(S.users, Number(person.value));
+    if (!(await attempt(() => api('/api/assign', { method: 'POST', body: { item_id: chosen.id, user_id: who.id, quantity: amount.get() } })))) return;
+    dialog.close();
+    toast(`${amount.get()} × „${chosen.name}“ an ${who.name} zugewiesen`);
+    await reload();
+    after?.();
+  };
+  const dialog = openDialog({
+    title: 'Gegenstand zuweisen',
+    body: [
+      h('p', { class: 'muted small' }, 'Wird wie eine Entnahme gebucht. Die Person sieht den Gegenstand danach unter „Bei mir“ und kann ihn selbst zurückgeben, auch ohne Freigabe für den Raum.'),
+      field('Person', person),
+      h('div', { class: 'cols' }, field('Raum', room), itemHost),
+      amountHost,
+    ],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: save }, 'Zuweisen')],
+  });
+}
+
+// Zurücknehmen: wie eine Rückgabe der Person. Bei Verbrauchsmaterial gilt der Rest als verbraucht.
+function openTakeBack(entry, item, after) {
+  const consumable = item.kind === 'consumable';
+  const amount = stepper({ value: entry.quantity, min: consumable ? 0 : 1, max: entry.quantity, label: 'Menge' });
+  const dialog = openDialog({
+    title: `${item.name} zurücknehmen`,
+    body: [
+      h('p', {}, `${entry.user_name} hat ${entry.quantity} ${item.unit}. Zurück in `, locTag(item), '.'),
+      consumable ? h('p', { class: 'muted small' }, 'Bei Verbrauchsmaterial gibst du an, wie viel zurück in den Vorrat kommt. Der Rest gilt als verbraucht.') : null,
+      field(consumable ? 'Zurück in den Vorrat' : 'Menge', amount),
+    ],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: async () => {
+      if (!(await attempt(() => api('/api/assign/return', { method: 'POST', body: { item_id: item.id, user_id: entry.user_id, quantity: amount.get() } })))) return;
+      dialog.close();
+      toast('Rücknahme gebucht');
+      await reload();
+      after?.();
+    } }, 'Zurücknehmen')],
+  });
+}
+
+// ---------- Artikel ----------
+// Ein eigenes Inventar pro Raum, jeweils eingeklappt. Bei einer Suche klappen die Räume mit Treffern auf.
+function tabArtikel(body) {
+  let query = '';
+  const opened = new Set();
+  const out = h('div', {});
+  const draw = () => {
+    const matches = (item) => !query || `${item.name} ${item.sku} ${categoryName(item)}`.toLowerCase().includes(query);
+    const groups = S.rooms.map((room) => ({ room, all: S.items.filter((item) => item.room_id === room.id) }))
+      .map((group) => ({ ...group, items: group.all.filter(matches) }))
+      .filter((group) => !query || group.items.length);
+    fill(out, groups.length ? groups.map(({ room, all, items }) => fold(room.id, opened, Boolean(query),
+      [room.name, h('span', { class: 'muted' }, query ? `${items.length} von ${all.length} Artikeln` : `${all.length} Artikel`)],
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Artikelnummer'), h('th', {}, 'Kategorie'), h('th', {}, 'Typ'), h('th', { class: 'num' }, 'Bestand'), h('th', { class: 'num' }, 'Mindestbestand'), h('th', {}, 'Kiste'), h('th', {}, ''))),
+        h('tbody', {}, items.length ? items.map((item) => {
+          const lent = lentOf(item);
+          const low = item.kind === 'consumable' && item.quantity < item.min_stock;
+          return h('tr', {},
+            h('td', {}, h('strong', {}, item.name)),
+            h('td', {}, item.sku || '–'),
+            h('td', {}, categoryName(item) || '–'),
+            h('td', {}, item.kind === 'consumable' ? 'Verbrauch' : 'Normal'),
+            h('td', { class: 'num' + (low ? ' alert' : '') }, `${item.quantity} ${item.unit}` + (lent ? ` (${lent} entnommen)` : '')),
+            h('td', { class: 'num' }, item.kind === 'consumable' ? String(item.min_stock) : '–'),
+            h('td', {}, item.box_id ? h('span', { class: 'loc' }, boxLabel(item.box_id)) : h('span', { class: 'alert' }, 'Keine Kiste')),
+            h('td', { class: 'actions' }, h('button', { class: 'link', type: 'button', onclick: () => openItemForm(item, draw) }, 'Bearbeiten'),
+              can('entnommen') && availableOf(item) > 0 ? h('button', { class: 'link', type: 'button', onclick: () => openAssign({ after: draw, itemId: item.id }) }, 'Zuweisen') : null));
+        }) : h('tr', {}, h('td', { colSpan: 8, class: 'muted' }, 'In diesem Raum gibt es noch keine Artikel.'))),
+        h('tfoot', {}, h('tr', {}, h('td', { colSpan: 8 }, h('button', { class: 'link', type: 'button', onclick: () => openItemForm(null, draw, room.id) }, `Artikel in „${room.name}“ anlegen`))))))))
+      : h('p', { class: 'muted' }, 'Kein Artikel gefunden.'));
+  };
+  body.append(
+    h('div', { class: 'bar' },
+      h('input', { class: 'grow', type: 'search', placeholder: 'Artikel in allen Räumen suchen', 'aria-label': 'Artikel suchen', oninput: (event) => { query = event.target.value.trim().toLowerCase(); draw(); } }),
+      h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openCategories(draw) }, 'Kategorien'),
+      h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openImport(draw) }, 'CSV importieren'),
+      h('button', { class: 'btn compact', type: 'button', onclick: () => openItemForm(null, draw) }, 'Artikel anlegen')),
+    out);
+  draw();
+}
+
+function openItemForm(item, after, roomId = item?.room_id ?? activeRoom()?.id) {
+  const name = h('input', { type: 'text', value: item?.name ?? '', required: true, maxLength: 120 });
+  const description = h('textarea', { value: item?.description ?? '', maxLength: 1000 });
+  const sku = h('input', { type: 'text', value: item?.sku ?? '', maxLength: 60 });
+  const unit = h('input', { type: 'text', value: item?.unit ?? 'Stück', maxLength: 30 });
+  const kind = h('select', { value: item?.kind ?? 'normal' }, h('option', { value: 'normal' }, 'Normaler Gegenstand (wird zurückgegeben)'), h('option', { value: 'consumable' }, 'Verbrauchsgegenstand (wird aufgebraucht)'));
+  const quantity = h('input', { type: 'number', min: 0, step: 1, value: item?.quantity ?? 1 });
+  const minStock = h('input', { type: 'number', min: 0, step: 1, value: item?.min_stock ?? 0 });
+  const minField = field('Mindestbestand (Warnung, wenn unterschritten)', minStock);
+  // Die Kistenauswahl zeigt nur Kisten des gewählten Raums
+  const room = h('select', { value: String(roomId) }, roomOptions());
+  const boxHost = h('div', {});
+  let box = null;
+  // Raumansicht unten: zeigt den gewählten Raum, die gewählte Kiste ist markiert, Antippen wählt eine Kiste
+  const view = roomStage({ roomId: Number(room.value), fixedRoom: true, onBoxClick: (boxId) => { box.value = String(boxId); syncMark(); } });
+  const syncMark = () => view.setMarks(new Set(box.value ? [Number(box.value)] : []));
+  const drawBoxes = (value) => {
+    box = boxSelect(value, Number(room.value));
+    box.onchange = syncMark;
+    fill(boxHost, field('Kiste', box));
+    syncMark();
+  };
+  room.onchange = () => { view.setRoom(Number(room.value)); drawBoxes(null); };
+  drawBoxes(item?.box_id);
+  const category = categorySelect(item?.category_id);
+  const photo = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
+  const syncKind = () => { minField.hidden = kind.value !== 'consumable'; };
+  kind.onchange = syncKind;
+  syncKind();
+
+  const save = async () => {
+    if (!name.value.trim()) return toast('Der Artikel braucht einen Namen.', true);
+    const ok = await attempt(async () => {
+      const payload = { name: name.value, description: description.value, sku: sku.value, unit: unit.value, kind: kind.value,
+        quantity: number(quantity), min_stock: number(minStock), box_id: box.value ? Number(box.value) : null, room_id: Number(room.value),
+        category_id: category.value ? Number(category.value) : null };
+      const result = await api(item ? `/api/items/${item.id}` : '/api/items', { method: item ? 'PUT' : 'POST', body: payload });
+      const file = photo.files[0];
+      if (file) await api(`/api/items/${result.id}/photo`, { method: 'PUT', raw: file, type: file.type });
+    });
+    await reload();
+    after();
+    if (ok) { dialog.close(); toast(item ? 'Artikel gespeichert' : 'Artikel angelegt'); }
+  };
+  const remove = async () => {
+    if (!confirm(`„${item.name}“ endgültig aus dem Bestand löschen?`)) return;
+    if (!(await attempt(() => api(`/api/items/${item.id}`, { method: 'DELETE' })))) return;
+    dialog.close();
+    toast('Artikel gelöscht');
+    await reload();
+    after();
+  };
+  const dialog = openDialog({
+    title: item ? 'Artikel bearbeiten' : 'Artikel anlegen',
+    wide: true,
+    body: [
+      field('Name', name), field('Beschreibung', description),
+      h('div', { class: 'cols' }, field('Artikelnummer', sku), field('Einheit', unit)),
+      h('div', { class: 'cols' }, field('Kategorie', category), field('Typ', kind)),
+      h('div', { class: 'cols' }, field(item?.kind === 'normal' && lentOf(item) ? `Gesamtbestand (${lentOf(item)} entnommen)` : item?.kind === 'consumable' ? 'Vorrat im Lager' : 'Bestand', quantity), minField),
+      h('div', { class: 'cols' }, field('Raum', room), boxHost),
+      field(item?.photo ? 'Foto ersetzen' : 'Foto', photo),
+      h('div', { class: 'bar', style: 'margin:0.5rem 0 0.75rem' }, h('p', { class: 'muted small grow', style: 'margin:0' }, 'Kiste im Raum antippen, um sie zuzuordnen.'), view.switcher),
+      view.stage,
+    ],
+    onClose: () => view.dispose(),
+    actions: [
+      item ? h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Löschen') : null,
+      h('button', { class: 'btn', type: 'button', onclick: save }, 'Speichern'),
+    ],
+  });
+}
+
+// Kategorien anlegen, umbenennen und löschen. Artikel einer gelöschten Kategorie bleiben ohne Kategorie erhalten.
+function openCategories(after) {
+  const list = h('div', {});
+  const name = h('input', { type: 'text', maxLength: 60, placeholder: 'Neue Kategorie' });
+  const refresh = async () => { await reload(); after(); draw(); };
+  const add = async () => {
+    if (!name.value.trim()) return toast('Gib einen Namen ein.', true);
+    if (!(await attempt(() => api('/api/categories', { method: 'POST', body: { name: name.value } })))) return;
+    name.value = '';
+    await refresh();
+  };
+  const draw = () => fill(list, S.categories.length
+    ? h('div', { class: 'list' }, S.categories.map((category) => {
+      const input = h('input', { type: 'text', value: category.name, maxLength: 60, 'aria-label': `Name der Kategorie ${category.name}` });
+      const count = S.items.filter((item) => item.category_id === category.id).length;
+      const rename = async () => {
+        if (!input.value.trim() || input.value.trim() === category.name) return;
+        if (await attempt(() => api(`/api/categories/${category.id}`, { method: 'PUT', body: { name: input.value } }))) { toast('Kategorie umbenannt'); await refresh(); }
+      };
+      const remove = async () => {
+        if (!confirm(count ? `Kategorie „${category.name}“ löschen? ${count} Artikel stehen danach ohne Kategorie im Katalog.` : `Kategorie „${category.name}“ löschen?`)) return;
+        if (await attempt(() => api(`/api/categories/${category.id}`, { method: 'DELETE' }))) await refresh();
+      };
+      input.onchange = rename;
+      return h('div', { class: 'row' },
+        h('div', { class: 'row-main' }, input, h('div', { class: 'row-meta' }, h('span', {}, count === 1 ? '1 Artikel' : `${count} Artikel`))),
+        h('div', { class: 'row-side' }, h('button', { class: 'link', type: 'button', onclick: remove }, 'Löschen')));
+    }))
+    : h('p', { class: 'muted' }, 'Noch keine Kategorien angelegt.'));
+  name.onkeydown = (event) => { if (event.key === 'Enter') add(); };
+  draw();
+  openDialog({
+    title: 'Kategorien',
+    body: [list, h('div', { class: 'bar', style: 'margin-top:1.5rem' }, h('div', { class: 'grow' }, name), h('button', { class: 'btn compact', type: 'button', onclick: add }, 'Anlegen'))],
+  });
+}
+
+function openImport(after) {
+  const file = h('input', { type: 'file', accept: '.csv,text/csv' });
+  const result = h('div', {});
+  const run = async () => {
+    if (!file.files[0]) return toast('Wähle zuerst eine CSV-Datei.', true);
+    await attempt(async () => {
+      const data = await api('/api/items/import', { method: 'POST', raw: await file.files[0].text(), type: 'text/csv' });
+      fill(result, h('p', {}, `${data.created} Artikel angelegt.`), data.errors.map((line) => h('p', { class: 'alert small' }, line)));
+      await reload();
+      after();
+    });
+  };
+  openDialog({
+    title: 'Artikel aus CSV importieren',
+    wide: true,
+    body: [
+      h('p', {}, 'Die erste Zeile enthält die Spaltennamen. Pflicht ist nur „name“. Als Typ gilt „normal“ oder „verbrauch“, die Kiste wird als Regal-Reihe-Kiste angegeben. Unbekannte Kategorien werden angelegt. Der Raum ergibt sich aus der Kiste, sonst aus der Spalte „raum“.'),
+      h('pre', { class: 'code' }, 'name;beschreibung;sku;einheit;typ;menge;mindestbestand;kiste;kategorie;raum\nLeiter;Aluminium, 5 Stufen;WZ-020;Stück;normal;2;;G-3-1;Werkzeug;\nSekundenkleber;3 g Tube;VB-020;Stück;verbrauch;10;4;;Verbrauchsmaterial;Werkstatt'),
+      field('CSV-Datei', file), result,
+    ],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: run }, 'Importieren')],
+  });
+}
+
+// ---------- Lager: Raum-Editor und Regale ----------
+const shelfPayload = (shelf, levels = levelsOf(shelf)) => ({ name: shelf.name, x: shelf.x, z: shelf.z, rotation: shelf.rotation, width: shelf.width, levels });
+
+// Lager-Editor: Raum per Auswahl wechseln, Regale und Wände im Grundriss verschieben
+function tabLager(body) {
+  let selected = null; // { type: 'shelf' | 'wall', id }
+  let preview = null;
+  let alive = true;
+  const bar = h('div', { class: 'bar' });
+  const planHost = h('div', {});
+  const panel = h('div', { class: 'panel' });
+  const previewHost = h('div', { class: 'stage', hidden: true, style: 'margin-top:1.5rem' });
+  const previewButton = h('button', { class: 'btn ghost compact', type: 'button', onclick: () => (preview ? closePreview() : openPreview()) }, '3D-Vorschau zeigen');
+  const roomWalls = () => S.walls.filter((wall) => wall.room_id === activeRoom()?.id);
+  const isSelected = (type, id) => selected?.type === type && selected.id === id;
+
+  const refresh = async () => { await reload(); draw(); };
+  const draw = () => { drawBar(); drawPlan(); drawPanel(); preview?.rebuild(); };
+
+  function drawBar() {
+    const room = activeRoom();
+    const select = h('select', { class: 'compact', 'aria-label': 'Raum wählen', value: String(room?.id ?? ''), onchange: () => switchRoom(Number(select.value)) }, roomOptions());
+    fill(bar,
+      select,
+      room ? h('span', { class: 'muted small' }, `${room.width} × ${room.depth} m`) : null,
+      room ? h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openRoomForm(room) }, 'Raum bearbeiten') : null,
+      h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openRoomForm(null) }, 'Raum anlegen'),
+      h('span', { class: 'grow' }),
+      previewButton,
+      h('button', { class: 'btn ghost compact', type: 'button', onclick: addWall }, 'Wand hinzufügen'),
+      h('button', { class: 'btn compact', type: 'button', onclick: addShelf }, 'Regal hinzufügen'));
+  }
+
+  function switchRoom(roomId) {
+    adminRoomId = roomId;
+    selected = null;
+    if (preview) { closePreview(); openPreview(); }
+    draw();
+  }
+
+  function drawPlan() {
+    const room = activeRoom();
+    if (!room) return fill(planHost);
+    const plan = svg('svg', { class: 'plan', viewBox: `0 0 ${room.width} ${room.depth}`, role: 'img', 'aria-label': `Grundriss von ${room.name} von oben` });
+    for (let x = 1; x < room.width; x++) plan.append(svg('line', { class: 'grid-line', x1: x, y1: 0, x2: x, y2: room.depth }));
+    for (let z = 1; z < room.depth; z++) plan.append(svg('line', { class: 'grid-line', x1: 0, y1: z, x2: room.width, y2: z }));
+    const point = (event) => new DOMPoint(event.clientX, event.clientY).matrixTransform(plan.getScreenCTM().inverse());
+    const snap = (value, max) => Math.round(Math.max(0, Math.min(max, value)) * 10) / 10;
+    const markSelected = (node) => plan.querySelectorAll('.shelf, .wall-group').forEach((other) => other.classList.toggle('selected', other === node));
+
+    // Regale: ganzes Regal verschieben, beim gewählten Regal an den Enden länger oder kürzer ziehen
+    shelvesIn(room.id).forEach((shelf) => {
+      const chosen = isSelected('shelf', shelf.id);
+      const rect = svg('rect', { y: -SHELF.depth / 2, height: SHELF.depth, rx: 0.03 });
+      const front = svg('line', { class: 'front', y1: SHELF.depth / 2, y2: SHELF.depth / 2 });
+      const ends = chosen ? [svg('circle', { class: 'handle', r: 0.16 }), svg('circle', { class: 'handle', r: 0.16 })] : [];
+      const group = svg('g', { class: 'shelf' + (chosen ? ' selected' : '') }, rect, front,
+        svg('text', { transform: `rotate(${-shelf.rotation})` }, shelf.name), ends);
+      const place = () => {
+        const half = shelf.width / 2;
+        group.setAttribute('transform', `translate(${shelf.x} ${shelf.z}) rotate(${shelf.rotation})`);
+        rect.setAttribute('x', -half); rect.setAttribute('width', shelf.width);
+        front.setAttribute('x1', -half); front.setAttribute('x2', half);
+        ends[0]?.setAttribute('cx', -half); ends[1]?.setAttribute('cx', half);
+      };
+      place();
+      let drag = null;
+      const start = (event, side) => {
+        event.stopPropagation();
+        drag = { side, start: point(event), origin: { x: shelf.x, z: shelf.z, width: shelf.width }, moved: false };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        if (!chosen) { selected = { type: 'shelf', id: shelf.id }; markSelected(group); drawPanel(); }
+      };
+      const move = (event) => {
+        if (!drag) return;
+        const now = point(event);
+        const dx = now.x - drag.start.x;
+        const dz = now.y - drag.start.y;
+        const o = drag.origin;
+        if (!drag.side) {
+          shelf.x = snap(o.x + dx, room.width);
+          shelf.z = snap(o.z + dz, room.depth);
+        } else {
+          // Nur das gezogene Ende bewegt sich, das andere bleibt stehen
+          const angle = shelf.rotation * Math.PI / 180;
+          const along = dx * Math.cos(angle) + dz * Math.sin(angle);
+          const width = Math.round(Math.max(SHELF.minWidth, Math.min(SHELF.maxWidth, o.width + drag.side * along)) * 10) / 10;
+          const shift = drag.side * (width - o.width) / 2;
+          shelf.width = width;
+          shelf.x = Math.round((o.x + Math.cos(angle) * shift) * 100) / 100;
+          shelf.z = Math.round((o.z + Math.sin(angle) * shift) * 100) / 100;
+        }
+        drag.moved = drag.moved || shelf.x !== o.x || shelf.z !== o.z || shelf.width !== o.width;
+        place();
+      };
+      const finish = async () => {
+        if (!drag) return;
+        const moved = drag.moved;
+        drag = null;
+        if (!moved) { if (!chosen) drawPlan(); return; }
+        await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'PUT', body: shelfPayload(shelf) }));
+        refresh();
+      };
+      [[group, 0], [ends[0], -1], [ends[1], 1]].forEach(([element, side]) => {
+        if (!element) return;
+        element.addEventListener('pointerdown', (event) => start(event, side));
+        element.addEventListener('pointermove', move);
+        element.addEventListener('pointerup', finish);
+        element.addEventListener('pointercancel', finish);
+      });
+      plan.append(group);
+    });
+
+    // Wände: ganze Wand verschieben, bei der gewählten Wand zusätzlich die Endpunkte
+    roomWalls().forEach((wall) => {
+      const chosen = isSelected('wall', wall.id);
+      const hit = svg('line', { class: 'wall-hit', 'stroke-width': 0.4 });
+      const line = svg('line', { class: 'wall' + (wall.transparent ? ' transparent' : ''), 'stroke-width': WALL.thickness });
+      const ends = chosen ? [svg('circle', { class: 'handle', r: 0.16 }), svg('circle', { class: 'handle', r: 0.16 })] : [];
+      const group = svg('g', { class: 'wall-group' + (chosen ? ' selected' : '') }, line, hit, ends);
+      const place = () => {
+        for (const element of [hit, line]) { element.setAttribute('x1', wall.x1); element.setAttribute('y1', wall.z1); element.setAttribute('x2', wall.x2); element.setAttribute('y2', wall.z2); }
+        ends[0]?.setAttribute('cx', wall.x1); ends[0]?.setAttribute('cy', wall.z1);
+        ends[1]?.setAttribute('cx', wall.x2); ends[1]?.setAttribute('cy', wall.z2);
+      };
+      place();
+      let drag = null;
+      const start = (event, part) => {
+        event.stopPropagation();
+        drag = { part, start: point(event), origin: { ...wall }, moved: false, element: event.currentTarget };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        if (!chosen) { selected = { type: 'wall', id: wall.id }; markSelected(group); drawPanel(); }
+      };
+      const move = (event) => {
+        if (!drag) return;
+        const now = point(event);
+        const dx = now.x - drag.start.x;
+        const dz = now.y - drag.start.y;
+        const o = drag.origin;
+        if (drag.part !== 'b') { wall.x1 = snap(o.x1 + dx, room.width); wall.z1 = snap(o.z1 + dz, room.depth); }
+        if (drag.part !== 'a') { wall.x2 = snap(o.x2 + dx, room.width); wall.z2 = snap(o.z2 + dz, room.depth); }
+        drag.moved = drag.moved || wall.x1 !== o.x1 || wall.z1 !== o.z1 || wall.x2 !== o.x2 || wall.z2 !== o.z2;
+        place();
+      };
+      const finish = async () => {
+        if (!drag) return;
+        const moved = drag.moved;
+        drag = null;
+        if (!moved) { if (!chosen) drawPlan(); return; }
+        await attempt(() => api(`/api/walls/${wall.id}`, { method: 'PUT', body: wallPayload(wall) }));
+        refresh();
+      };
+      [[hit, 'all'], [ends[0], 'a'], [ends[1], 'b']].forEach(([element, part]) => {
+        if (!element) return;
+        element.addEventListener('pointerdown', (event) => start(event, part));
+        element.addEventListener('pointermove', move);
+        element.addEventListener('pointerup', finish);
+        element.addEventListener('pointercancel', finish);
+      });
+      plan.append(group);
+    });
+    fill(planHost, plan, h('p', { class: 'muted small', style: 'margin-top:0.5rem' }, 'Regale und Wände mit der Maus oder dem Finger verschieben. Beim gewählten Regal oder der gewählten Wand lassen sich die Enden ziehen. Die dicke Kante eines Regals ist die Vorderseite, gestrichelte Wände sind transparent. Ein Kästchen entspricht einem Meter.'));
+  }
+
+  function drawPanel() {
+    if (selected?.type === 'wall') return drawWallPanel(byId(S.walls, selected.id));
+    const shelf = selected?.type === 'shelf' ? byId(S.shelves, selected.id) : null;
+    if (!shelf) return fill(panel, h('p', { class: 'muted', style: 'margin:0' }, 'Wähle im Grundriss ein Regal oder eine Wand aus oder lege etwas Neues an.'));
+    const name = h('input', { type: 'text', value: shelf.name, maxLength: 20 });
+    const x = h('input', { type: 'number', step: 0.1, value: shelf.x });
+    const z = h('input', { type: 'number', step: 0.1, value: shelf.z });
+    const rotation = h('input', { type: 'number', step: 15, value: shelf.rotation });
+    const width = h('input', { type: 'number', min: SHELF.minWidth, max: SHELF.maxWidth, step: 0.1, value: shelf.width });
+    // Reihen: Anzahl einstellbar, je Reihe die Zahl der Kisten. Eingaben bleiben beim Ändern der Reihenzahl erhalten.
+    const counts = levelsOf(shelf);
+    const rowCount = h('input', { type: 'number', min: 1, max: 8, step: 1, value: counts.length });
+    const rowsHost = h('div', { class: 'cols' });
+    let levels = [];
+    const drawRows = () => {
+      const rows = Math.max(1, Math.min(8, Math.round(number(rowCount, counts.length))));
+      levels.forEach((input, index) => { counts[index] = number(input, 1); });
+      levels = Array.from({ length: rows }, (_, index) => h('input', { type: 'number', min: 1, max: 20, step: 1, value: counts[index] ?? counts[counts.length - 1] ?? 3 }));
+      fill(rowsHost, levels.map((input, index) => field(`Reihe ${index + 1}` + (rows > 1 && index === 0 ? ' (oben)' : rows > 1 && index === rows - 1 ? ' (unten)' : ''), input)));
+    };
+    rowCount.oninput = drawRows;
+    drawRows();
+    const save = async () => {
+      const payload = { name: name.value, x: number(x, shelf.x), z: number(z, shelf.z), rotation: number(rotation), width: number(width, shelf.width), levels: levels.map((input) => number(input, 1)) };
+      if (await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'PUT', body: payload }))) toast('Regal gespeichert');
+      refresh();
+    };
+    const remove = async () => {
+      if (!confirm(`Regal ${shelf.name} mit allen Kisten entfernen?`)) return;
+      if (await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'DELETE' }))) { selected = null; toast('Regal entfernt'); }
+      refresh();
+    };
+    fill(panel,
+      h('h2', {}, `Regal ${shelf.name}`),
+      field('Name', name),
+      h('div', { class: 'cols three' }, field('X (m)', x), field('Z (m)', z), field('Drehung (°)', rotation)),
+      h('div', { class: 'cols' }, field('Länge (m)', width), field('Reihen (1 bis 8)', rowCount)),
+      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Kisten pro Reihe (1 bis 20). Die Kisten füllen die Reihe und teilen sich die Länge gleichmäßig.'),
+      rowsHost,
+      h('div', { class: 'bar' }, h('button', { class: 'btn compact', type: 'button', onclick: save }, 'Regal speichern'), h('button', { class: 'btn danger compact', type: 'button', onclick: remove }, 'Entfernen')),
+      h('p', { class: 'muted small' }, 'Kiste antippen, um den Inhalt zuzuordnen.'),
+      shelfFront(shelf, { onBoxClick: (boxId) => openBoxContent(boxId, refresh) }));
+  }
+
+  function drawWallPanel(wall) {
+    if (!wall) { selected = null; return drawPanel(); }
+    const coords = ['x1', 'z1', 'x2', 'z2'].map((key) => h('input', { type: 'number', step: 0.1, value: wall[key], 'aria-label': key }));
+    const transparent = h('input', { type: 'checkbox', checked: Boolean(wall.transparent) });
+    const save = async (values = {}) => {
+      const [x1, z1, x2, z2] = coords.map((input, index) => number(input, wall[['x1', 'z1', 'x2', 'z2'][index]]));
+      if (await attempt(() => api(`/api/walls/${wall.id}`, { method: 'PUT', body: { ...wallPayload(wall), x1, z1, x2, z2, transparent: transparent.checked, ...values } }))) toast('Wand gespeichert');
+      refresh();
+    };
+    transparent.onchange = () => save();
+    const remove = async () => {
+      if (!confirm('Diese Wand entfernen?')) return;
+      if (await attempt(() => api(`/api/walls/${wall.id}`, { method: 'DELETE' }))) { selected = null; toast('Wand entfernt'); }
+      refresh();
+    };
+    const length = Math.hypot(wall.x2 - wall.x1, wall.z2 - wall.z1);
+    fill(panel,
+      h('h2', {}, 'Wand'),
+      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Anfang'),
+      h('div', { class: 'cols' }, field('X (m)', coords[0]), field('Z (m)', coords[1])),
+      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Ende'),
+      h('div', { class: 'cols' }, field('X (m)', coords[2]), field('Z (m)', coords[3])),
+      h('p', { class: 'muted small' }, `Länge ${length.toLocaleString('de-DE', { maximumFractionDigits: 2 })} m`),
+      h('label', { class: 'check-line' }, transparent, h('span', {}, 'Transparent')),
+      h('div', { class: 'bar' }, h('button', { class: 'btn compact', type: 'button', onclick: () => save() }, 'Wand speichern'), h('button', { class: 'btn danger compact', type: 'button', onclick: remove }, 'Entfernen')));
+  }
+
+  async function addShelf() {
+    const room = activeRoom();
+    if (!room) return;
+    const used = new Set(S.shelves.map((shelf) => shelf.name));
+    const name = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((letter) => !used.has(letter)) || `R${S.shelves.length + 1}`;
+    let created = null;
+    const payload = { name, x: Math.round(room.width * 5) / 10, z: Math.round(room.depth * 5) / 10, rotation: 0, width: 2, levels: [4, 4, 4], room_id: room.id };
+    if (await attempt(async () => { created = await api('/api/shelves', { method: 'POST', body: payload }); })) { selected = { type: 'shelf', id: created.id }; toast(`Regal ${name} angelegt. Zieh es an seinen Platz.`); }
+    refresh();
+  }
+
+  async function addWall() {
+    const room = activeRoom();
+    if (!room) return;
+    const half = Math.min(1.5, room.width / 4);
+    const x = Math.round(room.width * 5) / 10;
+    const z = Math.round(room.depth * 5) / 10;
+    let created = null;
+    const payload = { room_id: room.id, x1: x - half, z1: z, x2: x + half, z2: z, transparent: false };
+    if (await attempt(async () => { created = await api('/api/walls', { method: 'POST', body: payload }); })) { selected = { type: 'wall', id: created.id }; toast('Wand angelegt. Zieh sie an ihren Platz.'); }
+    refresh();
+  }
+
+  function openRoomForm(room) {
+    const name = h('input', { type: 'text', value: room?.name ?? '', maxLength: 60 });
+    const width = h('input', { type: 'number', min: 2, max: 100, step: 0.5, value: room?.width ?? 8 });
+    const depth = h('input', { type: 'number', min: 2, max: 100, step: 0.5, value: room?.depth ?? 6 });
+    const save = async () => {
+      if (!name.value.trim()) return toast('Der Raum braucht einen Namen.', true);
+      const payload = { name: name.value, width: number(width, room?.width ?? 8), depth: number(depth, room?.depth ?? 6) };
+      let result = null;
+      if (!(await attempt(async () => { result = await api(room ? `/api/rooms/${room.id}` : '/api/rooms', { method: room ? 'PUT' : 'POST', body: payload }); }))) return;
+      dialog.close();
+      toast(room ? 'Raum gespeichert' : `Raum „${payload.name.trim()}“ angelegt`);
+      await reload();
+      switchRoom(result.id);
+    };
+    const remove = async () => {
+      if (!confirm(`Raum „${room.name}“ mit allen Regalen und Wänden löschen?`)) return;
+      if (!(await attempt(() => api(`/api/rooms/${room.id}`, { method: 'DELETE' })))) return;
+      dialog.close();
+      toast('Raum gelöscht');
+      await reload();
+      switchRoom(S.rooms[0]?.id ?? null);
+    };
+    const dialog = openDialog({
+      title: room ? 'Raum bearbeiten' : 'Raum anlegen',
+      body: [
+        field('Name', name),
+        h('div', { class: 'cols' }, field('Breite (m)', width), field('Tiefe (m)', depth)),
+        room ? h('p', { class: 'muted small' }, 'Löschen geht nur, wenn dem Raum keine Artikel mehr zugeordnet sind.') : null,
+      ],
+      actions: [
+        room && S.rooms.length > 1 ? h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Löschen') : null,
+        h('button', { class: 'btn', type: 'button', onclick: save }, room ? 'Speichern' : 'Anlegen'),
+      ],
+    });
+    name.focus();
+  }
+
+  async function openPreview() {
+    try {
+      const { createRoom3D } = await import('./room3d.js');
+      if (!alive || preview) return;
+      previewHost.hidden = false;
+      preview = createRoom3D(previewHost, { roomId: activeRoom()?.id });
+      previewButton.textContent = '3D-Vorschau ausblenden';
+    } catch (error) {
+      console.error(error);
+      previewHost.hidden = true;
+      toast('Die 3D-Vorschau läuft auf diesem Gerät nicht.', true);
+    }
+  }
+  function closePreview() {
+    preview?.dispose(); preview = null; previewHost.hidden = true; previewButton.textContent = '3D-Vorschau zeigen';
+  }
+
+  body.append(bar, h('div', { class: 'layout' }, h('div', {}, planHost, previewHost), panel));
+  draw();
+  return () => { alive = false; closePreview(); };
+}
+
+const wallPayload = (wall) => ({ room_id: wall.room_id, x1: wall.x1, z1: wall.z1, x2: wall.x2, z2: wall.z2, transparent: Boolean(wall.transparent) });
+
+function openBoxContent(boxId, after) {
+  const content = h('div', {});
+  const move = async (item, target) => {
+    await attempt(() => api(`/api/items/${item.id}/box`, { method: 'PUT', body: { box_id: target } }));
+    await reload();
+    draw();
+  };
+  const draw = () => {
+    const inside = S.items.filter((item) => item.box_id === boxId);
+    const others = S.items.filter((item) => item.box_id !== boxId && item.room_id === boxRoomId(boxId));
+    const select = h('select', {}, h('option', { value: '' }, 'Artikel wählen'),
+      others.map((item) => h('option', { value: String(item.id) }, item.name + (item.box_id ? ` (liegt in ${boxLabel(item.box_id)})` : ' (ohne Kiste)'))));
+    fill(content,
+      inside.length
+        ? h('div', { class: 'list' }, inside.map((item) => h('div', { class: 'row' },
+          h('div', { class: 'row-main' }, h('div', { class: 'title' }, item.name), h('div', { class: 'row-meta' }, h('span', {}, `${item.quantity} ${item.unit}`))),
+          h('div', { class: 'row-side' }, h('button', { class: 'link', type: 'button', onclick: () => move(item, null) }, 'Herausnehmen')))))
+        : h('p', { class: 'muted' }, 'Diese Kiste ist leer.'),
+      h('div', { style: 'margin-top:1.5rem' }, field('Artikel in diese Kiste legen', select)),
+      h('button', { class: 'btn ghost compact', type: 'button', onclick: () => { const item = byId(S.items, Number(select.value)); item ? move(item, boxId) : toast('Wähle zuerst einen Artikel.', true); } }, 'In diese Kiste legen'));
+  };
+  draw();
+  openDialog({ title: boxTitle(boxId), body: content, onClose: after });
+}
+
+// ---------- Nutzer und Teams ----------
+const namesOf = (list, ids) => ids.map((id) => byId(list, id)?.name).filter(Boolean).join(', ');
+
+// Liste von Häkchen, z. B. Teams eines Nutzers oder Räume eines Teams
+function checkList(options, selected) {
+  const boxes = options.map((option) => ({ id: option.id, input: h('input', { type: 'checkbox', checked: selected.includes(option.id) }), label: option.label }));
+  const element = h('div', { class: 'check-grid' }, boxes.map(({ input, label }) => h('label', { class: 'check-line' }, input, h('span', {}, label))));
+  element.get = () => boxes.filter(({ input }) => input.checked).map(({ id }) => id);
+  element.disable = (state) => boxes.forEach(({ input }) => { input.disabled = state; });
+  return element;
+}
+
+function tabNutzer(body) {
+  const users = h('tbody', {});
+  const teams = h('tbody', {});
+  const draw = () => {
+    fill(users, S.users.map((user) => {
+      const held = S.holdings.filter((entry) => entry.user_id === user.id).reduce((sum, entry) => sum + entry.quantity, 0);
+      return h('tr', {},
+        h('td', {}, h('strong', {}, user.name)), h('td', {}, user.username),
+        h('td', { class: 'wrap' }, namesOf(S.teams, user.team_ids) || h('span', { class: 'alert' }, 'Kein Team')),
+        h('td', { class: 'num' }, held ? h('a', { href: '#verwaltung/entnommen' }, String(held)) : '–'),
+        h('td', { class: 'actions' }, h('button', { class: 'link', type: 'button', onclick: () => openUserForm(user, draw) }, 'Bearbeiten'),
+          can('entnommen') ? h('button', { class: 'link', type: 'button', onclick: () => openAssign({ after: draw, userId: user.id }) }, 'Zuweisen') : null));
+    }));
+    fill(teams, S.teams.length ? S.teams.map((team) => h('tr', {},
+      h('td', {}, h('strong', {}, team.name)),
+      h('td', { class: 'wrap' }, team.areas.length ? Object.keys(AREA_LABELS).filter((area) => team.areas.includes(area)).map((area) => AREA_LABELS[area]).join(', ') : '–'),
+      h('td', { class: 'wrap' }, team.all_rooms ? 'Alle' : namesOf(S.rooms, team.room_ids) || h('span', { class: 'alert' }, 'Keine')),
+      h('td', { class: 'wrap' }, team.all_categories ? 'Alle' : namesOf(S.categories, team.category_ids) || 'Nur ohne Kategorie'),
+      h('td', { class: 'num' }, String(team.member_ids.length)),
+      h('td', {}, h('button', { class: 'link', type: 'button', onclick: () => openTeamForm(team, draw) }, 'Bearbeiten'))))
+      : h('tr', {}, h('td', { colSpan: 6, class: 'muted' }, 'Noch keine Teams angelegt.')));
+  };
+  body.append(
+    h('div', { class: 'bar' }, h('h2', { class: 'grow' }, 'Nutzer'), h('button', { class: 'btn compact', type: 'button', onclick: () => openUserForm(null, draw) }, 'Nutzer anlegen')),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Benutzername'), h('th', {}, 'Teams'), h('th', { class: 'num' }, 'Entnommene Gegenstände'), h('th', {}, ''))),
+      users)),
+    h('div', { class: 'bar', style: 'margin-top:2.5rem' }, h('h2', { class: 'grow' }, 'Teams'), h('button', { class: 'btn compact', type: 'button', onclick: () => openTeamForm(null, draw) }, 'Team anlegen')),
+    h('p', { class: 'muted small' }, 'Wer in mehreren Teams ist, bekommt alle Rechte zusammen. Ohne Team sieht eine Person keinen Bestand und keine Verwaltung.'),
+    h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Team'), h('th', {}, 'Verwaltung'), h('th', {}, 'Räume'), h('th', {}, 'Kategorien'), h('th', { class: 'num' }, 'Mitglieder'), h('th', {}, ''))),
+      teams)));
+  draw();
+}
+
+function openUserForm(user, after) {
+  const name = h('input', { type: 'text', value: user?.name ?? '', maxLength: 80 });
+  const username = h('input', { type: 'text', value: user?.username ?? '', maxLength: 40, autocapitalize: 'none', autocomplete: 'off' });
+  const password = h('input', { type: 'password', autocomplete: 'new-password' });
+  const teams = checkList(S.teams.map((team) => ({ id: team.id, label: team.name })), user?.team_ids ?? []);
+  const save = async () => {
+    const payload = { name: name.value, username: username.value, password: password.value, team_ids: teams.get() };
+    if (!(await attempt(() => api(user ? `/api/users/${user.id}` : '/api/users', { method: user ? 'PUT' : 'POST', body: payload })))) return;
+    dialog.close();
+    toast(user ? 'Nutzer gespeichert' : 'Nutzer angelegt');
+    await reload();
+    after();
+  };
+  const remove = async () => {
+    if (!confirm(`${user.name} löschen?`)) return;
+    if (!(await attempt(() => api(`/api/users/${user.id}`, { method: 'DELETE' })))) return;
+    dialog.close();
+    toast('Nutzer gelöscht');
+    await reload();
+    after();
+  };
+  const dialog = openDialog({
+    title: user ? 'Nutzer bearbeiten' : 'Nutzer anlegen',
+    body: [field('Name', name), field('Benutzername', username),
+      field(user ? 'Neues Passwort (leer lassen, um es zu behalten)' : 'Passwort (mindestens 4 Zeichen)', password),
+      h('p', { class: 'field-label' }, 'Teams'),
+      S.teams.length ? teams : h('p', { class: 'muted' }, 'Es gibt noch keine Teams.')],
+    actions: [
+      user && user.id !== S.me.id ? h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Löschen') : null,
+      h('button', { class: 'btn', type: 'button', onclick: save }, 'Speichern'),
+    ],
+  });
+}
+
+// Team: Verwaltungsbereiche, Räume, Kategorien und Mitglieder
+function openTeamForm(team, after) {
+  const name = h('input', { type: 'text', value: team?.name ?? '', maxLength: 60 });
+  const areas = checkList(Object.entries(AREA_LABELS).map(([id, label]) => ({ id, label })), team?.areas ?? []);
+  const allRooms = h('input', { type: 'checkbox', checked: Boolean(team?.all_rooms ?? true) });
+  const rooms = checkList(S.rooms.map((room) => ({ id: room.id, label: room.name })), team?.room_ids ?? []);
+  const allCategories = h('input', { type: 'checkbox', checked: Boolean(team?.all_categories ?? true) });
+  const categories = checkList(S.categories.map((category) => ({ id: category.id, label: category.name })), team?.category_ids ?? []);
+  const members = checkList(S.users.map((user) => ({ id: user.id, label: user.name })), team?.member_ids ?? []);
+  const sync = () => { rooms.disable(allRooms.checked); categories.disable(allCategories.checked); };
+  allRooms.onchange = sync;
+  allCategories.onchange = sync;
+  sync();
+
+  const save = async () => {
+    if (!name.value.trim()) return toast('Das Team braucht einen Namen.', true);
+    const payload = { name: name.value, areas: areas.get(), all_rooms: allRooms.checked, room_ids: rooms.get(),
+      all_categories: allCategories.checked, category_ids: categories.get(), member_ids: members.get() };
+    if (!(await attempt(() => api(team ? `/api/teams/${team.id}` : '/api/teams', { method: team ? 'PUT' : 'POST', body: payload })))) return;
+    dialog.close();
+    toast(team ? 'Team gespeichert' : 'Team angelegt');
+    await reload();
+    after();
+  };
+  const remove = async () => {
+    if (!confirm(`Team „${team.name}“ löschen? Die Mitglieder verlieren die Rechte dieses Teams.`)) return;
+    if (!(await attempt(() => api(`/api/teams/${team.id}`, { method: 'DELETE' })))) return;
+    dialog.close();
+    toast('Team gelöscht');
+    await reload();
+    after();
+  };
+  const section = (title, ...content) => h('fieldset', { class: 'group' }, h('legend', {}, title), content);
+  const dialog = openDialog({
+    title: team ? 'Team bearbeiten' : 'Team anlegen',
+    wide: true,
+    body: [
+      field('Name', name),
+      section('Verwaltung', h('p', { class: 'muted small' }, 'Welche Reiter der Verwaltung das Team öffnen und bearbeiten darf.'), areas),
+      section('Räume', h('p', { class: 'muted small' }, 'Aus welchen Räumen das Team Artikel sieht und ausleihen darf.'),
+        h('label', { class: 'check-line' }, allRooms, h('span', {}, h('strong', {}, 'Alle Räume'), ' (auch neu angelegte)')), rooms),
+      section('Kategorien', h('p', { class: 'muted small' }, 'Welche Kategorien das Team ausleihen darf. Artikel ohne Kategorie sind für alle mit Raumzugriff sichtbar.'),
+        h('label', { class: 'check-line' }, allCategories, h('span', {}, h('strong', {}, 'Alle Kategorien'), ' (auch neu angelegte)')), categories),
+      section('Mitglieder', members),
+    ],
+    actions: [
+      team ? h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Löschen') : null,
+      h('button', { class: 'btn', type: 'button', onclick: save }, 'Speichern'),
+    ],
+  });
+}
+
+// ---------- Meldungen ----------
+function tabMeldungen(body) {
+  const host = h('div', {});
+  const day = (stamp) => new Date(stamp.replace(' ', 'T') + 'Z').toLocaleDateString('de-DE');
+  const resolve = async (report, action) => {
+    const item = byId(S.items, report.item_id);
+    if (action === 'remove' && !confirm(`${report.quantity} × „${item.name}“ endgültig aus dem Bestand entfernen?`)) return;
+    if (await attempt(() => api(`/api/reports/${report.id}/resolve`, { method: 'POST', body: { action } }))) toast(action === 'remove' ? 'Aus dem Bestand entfernt' : 'Meldung verworfen');
+    await reload();
+    draw();
+  };
+  const draw = () => {
+    const low = lowStock();
+    fill(host,
+      h('h3', { style: 'margin-top:0' }, 'Defekt gemeldet'),
+      S.reports.length ? h('div', { class: 'list' }, S.reports.map((report) => {
+        const item = byId(S.items, report.item_id);
+        // Liegt der gemeldete Gegenstand noch beim Melder oder schon wieder im Lager?
+        const held = S.holdings.find((entry) => entry.item_id === report.item_id && entry.user_id === report.user_id);
+        const where = !item ? null : held
+          ? h('span', { class: 'alert' }, `Nicht zurückgegeben: ${held.quantity} ${item.unit} noch bei ${report.user_name}`)
+          : h('span', {}, 'Liegt im Lager');
+        return h('div', { class: 'row', style: 'flex-wrap:wrap' },
+          h('div', { class: 'row-main' },
+            h('div', { class: 'title' }, `${report.quantity} × ${item?.name ?? 'Gelöschter Artikel'}`),
+            h('div', { class: 'row-meta' }, item ? locTag(item) : null, h('span', {}, `gemeldet von ${report.user_name} am ${day(report.created_at)}`)),
+            where ? h('div', { class: 'row-meta' }, where) : null,
+            report.note ? h('p', { style: 'margin:0.4rem 0 0' }, report.note) : null),
+          h('div', { class: 'row-side' },
+            h('button', { class: 'btn ghost compact', type: 'button', onclick: () => resolve(report, 'dismiss') }, 'Verwerfen'),
+            h('button', { class: 'btn compact', type: 'button', onclick: () => resolve(report, 'remove') }, 'Aus Bestand entfernen')));
+      })) : h('p', { class: 'muted' }, 'Keine offenen Schadensmeldungen.'),
+      h('h3', {}, 'Mindestbestand unterschritten'),
+      low.length ? h('div', { class: 'list' }, low.map((item) => h('div', { class: 'row' },
+        h('div', { class: 'row-main' },
+          h('div', { class: 'title' }, item.name),
+          h('div', { class: 'row-meta' }, locTag(item), h('span', { class: 'alert' }, `${item.quantity} von mindestens ${item.min_stock} ${item.unit}`))),
+        h('div', { class: 'row-side' }, h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openItemForm(item, draw) }, 'Bestand anpassen'))))) : h('p', { class: 'muted' }, 'Alle Verbrauchsgegenstände sind ausreichend vorrätig.'));
+  };
+  body.append(host);
+  draw();
+}

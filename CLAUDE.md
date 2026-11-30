@@ -1,0 +1,101 @@
+# Lager – Prototyp (Stand v0.3)
+
+Webbasierte Lagerverwaltung mit Ausleihe für einen Lagerraum mit 12–15 Regalen. Nutzer merken sich Artikel vor, entnehmen sie im Lager mithilfe einer Raumansicht und geben sie zurück. Was jemand darf, bestimmen Teams: Raumzugriff, Kategoriezugriff und Verwaltungsbereiche (Artikel, Räume, Nutzer usw.). Der Prototyp läuft lokal; Ziel ist der Betrieb auf einem Raspberry Pi 4 mit Microsoft-Anmeldung.
+
+## Starten
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python run.py                                        # http://localhost:8000
+```
+
+- Umgebungsvariablen: `LAGER_HOST` (Standard 127.0.0.1), `LAGER_PORT` (8000), `LAGER_DATA` (Datenverzeichnis, Standard `./data`).
+- Beim ersten Start legt `app/seed.py` Beispieldaten und Testzugänge an. `data/` löschen setzt alles zurück.
+- Kein Build-Schritt, keine Tests im Repository.
+
+## Technik
+
+- **Backend:** Python, FastAPI, SQLite über das Standardmodul `sqlite3` (kein ORM). Abhängigkeiten nur `fastapi` und `uvicorn`.
+- **Frontend:** Vanilla JavaScript als ES-Module, ohne Framework und ohne Bundler. Three.js und die Schrift Atkinson Hyperlegible liegen lokal in `static/vendor/`.
+- **Daten:** `data/lager.db` und `data/uploads/` (Fotos). Nicht in Git.
+
+## Aufbau
+
+```
+app/main.py    alle API-Routen, liefert auch static/ aus
+app/db.py      Schema, Verbindung, get_db()
+app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), require_area()
+app/seed.py    Beispieldaten
+static/js/app.js         Anmeldung, Navigation, Routing über location.hash, VERSION
+static/js/core.js        Zustand S, api(), reload(), h()/fill()/svg(), Dialog, Mengenwähler
+static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
+static/js/pick.js        Gegenstände raussuchen (Entnahme)
+static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
+static/js/room3d.js      3D-Raum mit Wänden (Three.js, OrbitControls)
+static/js/room2d.js      2D-Regalfronten
+static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), Artikel je Raum und Kategorien, Räume (Regale, Wände), Nutzer und Teams
+```
+
+## Datenmodell
+
+- `users`, `sessions`. Die Spalte `users.role` stammt aus v0.3 und wird nicht mehr ausgewertet.
+- `teams` (name, all_rooms, all_categories) mit `team_members`, `team_areas` (meldungen, entnommen, artikel, lager, nutzer), `team_rooms`, `team_categories`. Ältere Datenbanken bekommen in `migrate()` die Teams „Administration“ (alle Rechte, bisherige Admins) und „Alle“ (übrige Nutzer).
+- `rooms` (name, width, depth in Metern). Jeder Raum hat ein eigenes Inventar. Ältere Datenbanken mit der Tabelle `room` werden in `migrate()` zu einem Raum „Lager“.
+- `walls` (room_id, x1, z1, x2, z2, transparent). Transparente Wände werden in 3D als Glas gezeichnet, schreiben keine Tiefe und blockieren keine Klicks; feste Wände schon.
+- `shelves` (room_id, name, x, z = Mittelpunkt, rotation in Grad im Uhrzeigersinn von oben, width = Länge 0,5–8 m). Regalnamen sind raumübergreifend eindeutig, damit `A-1-3` eindeutig bleibt.
+- `boxes` (shelf_id, level 1–8 mit 1 = oben, slot 1–20). Die Zahl der Reihen ergibt sich aus den Kisten (`levelsOf()` in `core.js`). Ältere Datenbanken mit CHECK 1–3 werden in `migrate()` umgebaut, die Kisten-IDs bleiben. Kistennummer wird berechnet: `Regal-Reihe-Kiste`, z. B. `A-1-3`.
+- `categories` (name, eindeutig ohne Groß-/Kleinschreibung)
+- `items` (kind: `normal` | `consumable`, quantity, min_stock, photo, box_id, category_id, room_id). Mit Kiste bestimmt die Kiste den Raum (Server setzt `room_id`), ohne Kiste gilt der gewählte Raum. Holdings haben keinen eigenen Raum, er kommt über den Artikel. Höchstens eine Kategorie je Artikel; wird sie gelöscht, steht der Artikel unter „Ohne Kategorie“. Neue Spalten werden in `init_db()` per `ALTER TABLE` nachgezogen. Ein Artikel liegt vollständig in einer Kiste; eine Kiste kann mehrere Artikel enthalten.
+- `holdings` (item_id, user_id, quantity) = currentHolder
+- `wishlist` (user_id, item_id, quantity, picked) = Merkliste; `picked` ist die im Lager abgehakte Menge, NULL = offen
+- `reports` (Schadensmeldungen)
+
+**Bedeutung von `items.quantity`:** Bei normalen Gegenständen der Gesamtbestand inklusive entnommener Stücke (verfügbar = quantity − Summe holdings). Bei Verbrauchsmaterial der aktuelle Vorrat im Lager; holdings zählen dort nicht zum Vorrat.
+
+## Abläufe und fachliche Entscheidungen
+
+- **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
+
+- **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie und Filter. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
+- **Merkliste** reserviert nichts und hat keine Ablaufzeit.
+- **Entnahme:** Raumansicht markiert Kisten mit offenen Merklisten-Artikeln grün. Kiste antippen, Menge mit +/− anpassen, Haken setzt `picked`. Gebucht wird erst über „Entnahme abschließen“ (`POST /api/checkout`) mit korrigierbarer Liste. Auch Artikel ohne Merkliste können entnommen werden.
+- **Normale Gegenstände:** Entnahme erzeugt einen holdings-Eintrag. Mehrere Nutzer können Teilmengen desselben Artikels halten.
+- **Verbrauchsmaterial:** Entnahme zieht vom Vorrat ab und erzeugt zusätzlich einen holdings-Eintrag. Bei der Rückgabe geht die angegebene Menge zurück in den Vorrat, der Rest gilt als verbraucht und der Eintrag wird gelöscht.
+- **Zuweisen** (Verwaltung, Bereich „entnommen“): `POST /api/assign` bucht einen Gegenstand auf eine Person wie eine Entnahme, `POST /api/assign/return` nimmt ihn zurück wie eine Rückgabe. Beide nutzen `book_out()`/`book_in()` wie Checkout und Rückgabe. Team-Freigaben der Person gelten dabei nicht; zugewiesene Gegenstände sieht sie unter „Bei mir“. Kein Merkmal „zugewiesen“, es zählt nur der Bestand bei der Person.
+- **Rückgabe** („Bei mir“): Erst Gegenstände anhaken (ohne Raumansicht), dann „Rückgabe prüfen“ öffnet die Raumansicht mit grünen Zielkisten. Kiste antippen, Menge anpassen, Haken bestätigt „zurückgelegt“ (nur im Frontend, nicht gespeichert). „Rückgabe abschließen“ zeigt die korrigierbare Liste, dann `POST /api/return`. Keine Fristen, keine Erinnerungen.
+- **Schäden:** Nutzer melden, Administrator sieht die Meldung mit Hinweis, ob der Gegenstand noch beim Melder ist, und kann ihn aus dem Bestand entfernen oder die Meldung verwerfen. Gelöscht wird endgültig, ohne Archiv.
+- **Mindestbestand:** Warnung bei Verbrauchsmaterial, wenn quantity < min_stock.
+- **Keine Historie:** Es zählt nur der aktuelle Stand.
+- **Räume:** `locTag(item)` zeigt überall Raum und Kistennummer. Die Raumansicht (`roomStage`) hat eine Raumauswahl, sobald es mehrere Räume gibt, und wechselt automatisch in einen Raum mit markierten Kisten. Im Bestand filtert eine Raumauswahl Liste und Katalog. Einen Raum löschen geht nur ohne Artikel und nie beim letzten Raum; Regale, Kisten und Wände gehen mit.
+- **Verwaltung:** Im Artikelformular zeigt eine Raumansicht (`roomStage` mit `fixedRoom`) den gewählten Raum; Kiste antippen wählt sie aus, die gewählte Kiste ist markiert. Unter „Artikel“ eine eingeklappte Liste je Raum, unter „Entnommen“ je Raum eingeklappt, wer was hat, mit Filter nach Raum, Objekt und Person.
+- **Lageraufbau:** Tiefe 0,6 m gilt für alle Regale, die Höhe hängt von den Reihen ab: 1 Reihe 0,6 m, 2 Reihen 1,2 m, ab 3 Reihen 1,8 m. Länge und Zahl der Reihen (1–8) sind je Regal einstellbar, im Grundriss lassen sich die Enden des gewählten Regals ziehen. Die Reihen teilen sich die Höhe, die Kisten einer Reihe füllen sie komplett und teilen sich die Länge gleichmäßig. Kisten, Reihen und Regale mit Inhalt lassen sich nicht entfernen, der Inhalt muss vorher umgelagert werden.
+
+## Konventionen
+
+- Oberfläche und Fehlermeldungen ausschließlich auf Deutsch, Anführungszeichen „so“.
+- DOM nur über `h()` aus `core.js` aufbauen, kein `innerHTML`.
+- Nach jeder Änderung `await reload()` aufrufen und die Ansicht neu zeichnen; `S` ist der einzige Zustand im Frontend und kommt komplett aus `GET /api/state`.
+- Schreibende Routen rufen `db.commit()` ausdrücklich auf.
+- Design minimalistisch: Farben nur über CSS-Variablen in `app.css` (hell und dunkel). Grün (`--mark`) steht ausschließlich für markierte Kisten im Raum.
+- Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen; sie wird oben rechts angezeigt.
+- Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
+- Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
+
+## Bewusst vereinfacht
+
+- Lokale Testzugänge statt Microsoft-Anmeldung.
+- Kein HTTPS, kein Zugriff von außen, kein Backup.
+- Fotos unter `/uploads` sind ohne Anmeldung abrufbar.
+- Benachrichtigung nur in der App (Zähler an „Verwaltung“ für Teams mit dem Bereich „Meldungen“).
+
+## Nächste Schritte
+
+1. **Raspberry Pi:** systemd-Dienst, Datenverzeichnis auf SSD über `LAGER_DATA`, tägliches Backup von Datenbank und Fotos mit 14 Tagen Aufbewahrung, HTTPS über Cloudflare Tunnel oder Tailscale.
+2. **Microsoft Entra ID:** Anmeldung per OpenID Connect. Nur `app/auth.py` und die Login-Route ersetzen; `current_user()`, `permissions()` und `require_area()` bleiben die Schnittstelle. Nutzer werden dann über die Microsoft-Benutzer-ID geführt, Teams weiter in der App (optional später aus Entra-Gruppen befüllt).
+3. **Offen:** Fotos hinter die Anmeldung legen, Cookie mit `secure` setzen, sobald HTTPS aktiv ist.
+
+## Nicht-Ziele
+
+Bestellverwaltung, Reservierungen, Rückgabefristen, Historie. QR- oder Barcode-Scan ist höchstens ein späterer Ausbau.

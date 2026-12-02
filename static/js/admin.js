@@ -1,6 +1,7 @@
 // Verwaltung: Meldungen, Entnommen, Artikel, Räume, Nutzer und Teams. Welche Reiter jemand sieht, bestimmen die Teams.
 import { S, api, reload, attempt, h, fill, svg, toast, byId, can, AREA_LABELS, boxLabel, boxTitle, boxRoomId, shelvesIn, levelsOf, categoryName, lentOf, availableOf, lowStock, locTag, stepper, openDialog, field } from './core.js';
 import { shelfFront } from './room2d.js';
+import { bounds, placeProblem, snapMove, freeSpot } from './layout.js';
 import { roomStage } from './stage.js';
 
 const SHELF = { depth: 0.6, minWidth: 0.5, maxWidth: 8 }; // Tiefe wie in room3d.js, Länge je Regal
@@ -356,6 +357,12 @@ function tabLager(body) {
   const previewButton = h('button', { class: 'btn ghost compact', type: 'button', onclick: () => (preview ? closePreview() : openPreview()) }, '3D-Vorschau zeigen');
   const roomWalls = () => S.walls.filter((wall) => wall.room_id === activeRoom()?.id);
   const isSelected = (type, id) => selected?.type === type && selected.id === id;
+  const planStatus = h('p', { class: 'plan-status', role: 'status' });
+  const neighbours = (shelf) => S.shelves.filter((other) => other.room_id === shelf.room_id && other.id !== shelf.id);
+  const nextShelfName = () => {
+    const used = new Set(S.shelves.map((shelf) => shelf.name));
+    return [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((letter) => !used.has(letter)) || `R${S.shelves.length + 1}`;
+  };
 
   const refresh = async () => { await reload(); draw(); };
   const draw = () => { drawBar(); drawPlan(); drawPanel(); preview?.rebuild(); };
@@ -390,6 +397,12 @@ function tabLager(body) {
     const point = (event) => new DOMPoint(event.clientX, event.clientY).matrixTransform(plan.getScreenCTM().inverse());
     const snap = (value, max) => Math.round(Math.max(0, Math.min(max, value)) * 10) / 10;
     const markSelected = (node) => plan.querySelectorAll('.shelf, .wall-group').forEach((other) => other.classList.toggle('selected', other === node));
+    const round2 = (value) => Math.round(value * 100) / 100;
+    const guides = svg('g', { class: 'guides' });
+    const showGuides = (lines) => fill(guides, lines.map((line) => svg('line', { x1: line.x1, y1: line.z1, x2: line.x2, y2: line.z2 })));
+    // Regale, die schon ungültig stehen (ältere Daten, verkleinerter Raum), nennt die Zeile unter dem Grundriss
+    const standing = () => shelvesIn(room.id).map((shelf) => placeProblem(shelf, room, neighbours(shelf))).filter(Boolean);
+    const showStatus = (problem) => { planStatus.textContent = problem ? `${problem}. So wird es nicht gespeichert.` : standing().length ? `${standing()[0]}. Bitte verschieben.` : ''; };
 
     // Regale: ganzes Regal verschieben, beim gewählten Regal an den Enden länger oder kürzer ziehen
     shelvesIn(room.id).forEach((shelf) => {
@@ -405,12 +418,16 @@ function tabLager(body) {
         rect.setAttribute('x', -half); rect.setAttribute('width', shelf.width);
         front.setAttribute('x1', -half); front.setAttribute('x2', half);
         ends[0]?.setAttribute('cx', -half); ends[1]?.setAttribute('cx', half);
+        const problem = placeProblem(shelf, room, others);
+        group.classList.toggle('invalid', Boolean(problem));
+        return problem;
       };
+      const others = neighbours(shelf);
       place();
       let drag = null;
       const start = (event, side) => {
         event.stopPropagation();
-        drag = { side, start: point(event), origin: { x: shelf.x, z: shelf.z, width: shelf.width }, moved: false };
+        drag = { side, start: point(event), origin: { x: shelf.x, z: shelf.z, width: shelf.width }, moved: false, problem: null };
         event.currentTarget.setPointerCapture(event.pointerId);
         if (!chosen) { selected = { type: 'shelf', id: shelf.id }; markSelected(group); drawPanel(); }
       };
@@ -421,8 +438,16 @@ function tabLager(body) {
         const dz = now.y - drag.start.y;
         const o = drag.origin;
         if (!drag.side) {
-          shelf.x = snap(o.x + dx, room.width);
-          shelf.z = snap(o.z + dz, room.depth);
+          // Im Raster von 10 cm, das Regal bleibt dabei ganz im Raum
+          const box = bounds({ ...shelf, x: 0, z: 0 });
+          const within = (value, low, high) => (low > high ? value : Math.max(low, Math.min(high, value)));
+          shelf.x = round2(within(snap(o.x + dx, room.width), -box.minX, room.width - box.maxX));
+          shelf.z = round2(within(snap(o.z + dz, room.depth), -box.minZ, room.depth - box.maxZ));
+          // An Kanten und Fluchten der Nachbarn einrasten (mit Alt-Taste frei verschieben)
+          const snapped = event.altKey ? { dx: 0, dz: 0, guides: [] } : snapMove(shelf, others, room);
+          shelf.x = round2(shelf.x + snapped.dx);
+          shelf.z = round2(shelf.z + snapped.dz);
+          showGuides(snapped.guides);
         } else {
           // Nur das gezogene Ende bewegt sich, das andere bleibt stehen
           const angle = shelf.rotation * Math.PI / 180;
@@ -434,13 +459,21 @@ function tabLager(body) {
           shelf.z = Math.round((o.z + Math.sin(angle) * shift) * 100) / 100;
         }
         drag.moved = drag.moved || shelf.x !== o.x || shelf.z !== o.z || shelf.width !== o.width;
-        place();
+        drag.problem = place();
+        showStatus(drag.problem);
       };
       const finish = async () => {
         if (!drag) return;
-        const moved = drag.moved;
+        const { moved, problem, origin } = drag;
         drag = null;
+        showGuides([]);
         if (!moved) { if (!chosen) drawPlan(); return; }
+        if (problem) {
+          // Ungültige Position: zurück an den alten Platz, nichts speichern
+          Object.assign(shelf, origin);
+          toast(`${problem}. Die Position wurde nicht gespeichert.`, true);
+          return drawPlan();
+        }
         await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'PUT', body: shelfPayload(shelf) }));
         refresh();
       };
@@ -502,7 +535,9 @@ function tabLager(body) {
       });
       plan.append(group);
     });
-    fill(planHost, plan, h('p', { class: 'muted small', style: 'margin-top:0.5rem' }, 'Regale und Wände mit der Maus oder dem Finger verschieben. Beim gewählten Regal oder der gewählten Wand lassen sich die Enden ziehen. Die dicke Kante eines Regals ist die Vorderseite, gestrichelte Wände sind transparent. Ein Kästchen entspricht einem Meter.'));
+    plan.append(guides);
+    showStatus(null);
+    fill(planHost, plan, planStatus, h('p', { class: 'muted small', style: 'margin-top:0.5rem' }, 'Regale und Wände mit der Maus oder dem Finger verschieben. Regale rasten an Kanten und Fluchten der Nachbarn ein (mit gedrückter Alt-Taste nicht); sie dürfen sich nicht überlappen und nicht über den Raum hinausragen. Beim gewählten Regal oder der gewählten Wand lassen sich die Enden ziehen. Die dicke Kante eines Regals ist die Vorderseite, gestrichelte Wände sind transparent. Ein Kästchen entspricht einem Meter.'));
   }
 
   function drawPanel() {
@@ -532,6 +567,29 @@ function tabLager(body) {
       if (await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'PUT', body: payload }))) toast('Regal gespeichert');
       refresh();
     };
+    // Dreht um die Mitte; passt das Regal gedreht nicht, bleibt es wie es ist
+    const turn = async () => {
+      const turned = { ...shelf, rotation: (shelf.rotation + 90) % 360 };
+      const problem = placeProblem(turned, activeRoom(), neighbours(shelf));
+      if (problem) return toast(`Gedreht passt es hier nicht: ${problem}.`, true);
+      await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'PUT', body: shelfPayload(turned) }));
+      refresh();
+    };
+    // Kopie mit gleichen Maßen und Kisten, ohne Inhalt: bevorzugt in einer Reihe neben dem Original
+    const duplicate = async () => {
+      const room = activeRoom();
+      const angle = shelf.rotation * Math.PI / 180;
+      const along = (distance) => ({ x: shelf.x + Math.cos(angle) * distance, z: shelf.z + Math.sin(angle) * distance });
+      const across = (distance) => ({ x: shelf.x - Math.sin(angle) * distance, z: shelf.z + Math.cos(angle) * distance });
+      const spot = freeSpot({ width: shelf.width, rotation: shelf.rotation }, room, shelvesIn(room.id),
+        [along(shelf.width), along(-shelf.width), across(SHELF.depth), across(-SHELF.depth)]);
+      if (!spot) return toast('Im Raum ist kein Platz für ein weiteres Regal dieser Größe.', true);
+      const name = nextShelfName();
+      let created = null;
+      const payload = { ...shelfPayload(shelf), ...spot, name, room_id: room.id };
+      if (await attempt(async () => { created = await api('/api/shelves', { method: 'POST', body: payload }); })) { selected = { type: 'shelf', id: created.id }; toast(`Regal ${name} als Kopie von ${shelf.name} angelegt`); }
+      refresh();
+    };
     const remove = async () => {
       if (!confirm(`Regal ${shelf.name} mit allen Kisten entfernen?`)) return;
       if (await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'DELETE' }))) { selected = null; toast('Regal entfernt'); }
@@ -544,7 +602,10 @@ function tabLager(body) {
       h('div', { class: 'cols' }, field('Länge (m)', width), field('Reihen (1 bis 8)', rowCount)),
       h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Kisten pro Reihe (1 bis 20). Die Kisten füllen die Reihe und teilen sich die Länge gleichmäßig.'),
       rowsHost,
-      h('div', { class: 'bar' }, h('button', { class: 'btn compact', type: 'button', onclick: save }, 'Regal speichern'), h('button', { class: 'btn danger compact', type: 'button', onclick: remove }, 'Entfernen')),
+      h('div', { class: 'bar' }, h('button', { class: 'btn compact', type: 'button', onclick: save }, 'Regal speichern'),
+        h('button', { class: 'btn ghost compact', type: 'button', onclick: turn }, '90° drehen'),
+        h('button', { class: 'btn ghost compact', type: 'button', onclick: duplicate }, 'Regal duplizieren'),
+        h('button', { class: 'btn danger compact', type: 'button', onclick: remove }, 'Entfernen')),
       h('p', { class: 'muted small' }, 'Kiste antippen, um den Inhalt zuzuordnen.'),
       shelfFront(shelf, { onBoxClick: (boxId) => openBoxContent(boxId, refresh) }));
   }
@@ -579,10 +640,12 @@ function tabLager(body) {
   async function addShelf() {
     const room = activeRoom();
     if (!room) return;
-    const used = new Set(S.shelves.map((shelf) => shelf.name));
-    const name = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((letter) => !used.has(letter)) || `R${S.shelves.length + 1}`;
+    const name = nextShelfName();
     let created = null;
-    const payload = { name, x: Math.round(room.width * 5) / 10, z: Math.round(room.depth * 5) / 10, rotation: 0, width: 2, levels: [4, 4, 4], room_id: room.id };
+    // Möglichst in der Raummitte, sonst am nächsten freien Platz
+    const spot = freeSpot({ width: 2, rotation: 0 }, room, shelvesIn(room.id), [{ x: Math.round(room.width * 5) / 10, z: Math.round(room.depth * 5) / 10 }]);
+    if (!spot) return toast('Im Raum ist kein Platz für ein weiteres Regal.', true);
+    const payload = { name, ...spot, rotation: 0, width: 2, levels: [4, 4, 4], room_id: room.id };
     if (await attempt(async () => { created = await api('/api/shelves', { method: 'POST', body: payload }); })) { selected = { type: 'shelf', id: created.id }; toast(`Regal ${name} angelegt. Zieh es an seinen Platz.`); }
     refresh();
   }

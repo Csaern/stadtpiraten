@@ -2,6 +2,7 @@
 import csv
 import io
 import secrets
+import math
 import sqlite3
 from typing import List, Literal, Optional
 
@@ -774,11 +775,49 @@ def delete_wall(wall_id: int, admin=Depends(require_area("lager")), db=Depends(g
     return {"ok": True}
 
 
+# Regale als gedrehte Rechtecke im Grundriss; dieselbe Prüfung macht der Raum-Editor in static/js/layout.js
+SHELF_DEPTH = 0.6
+PLACE_EPS = 0.005  # Regale dürfen sich berühren
+
+
+def shelf_corners(x, z, rotation, width):
+    angle = math.radians(rotation)
+    cos, sin = math.cos(angle), math.sin(angle)
+    half_width, half_depth = width / 2, SHELF_DEPTH / 2
+    return [(x + u * cos - v * sin, z + u * sin + v * cos)
+            for u, v in ((-half_width, -half_depth), (half_width, -half_depth), (half_width, half_depth), (-half_width, half_depth))]
+
+
+def shelves_overlap(a, b):
+    # Trennachsen-Test: a und b sind (x, z, rotation, width)
+    corners_a, corners_b = shelf_corners(*a), shelf_corners(*b)
+    for shelf in (a, b):
+        angle = math.radians(shelf[2])
+        for ax, az in ((math.cos(angle), math.sin(angle)), (-math.sin(angle), math.cos(angle))):
+            on_a = [px * ax + pz * az for px, pz in corners_a]
+            on_b = [px * ax + pz * az for px, pz in corners_b]
+            if max(on_a) <= min(on_b) + PLACE_EPS or max(on_b) <= min(on_a) + PLACE_EPS:
+                return False
+    return True
+
+
+def check_shelf_place(db, room_id, shelf_id, x, z, rotation, width):
+    room = db.execute("SELECT width, depth FROM rooms WHERE id = ?", (room_id,)).fetchone()
+    place = (x, z, rotation, width)
+    for px, pz in shelf_corners(*place):
+        if px < -PLACE_EPS or pz < -PLACE_EPS or px > room["width"] + PLACE_EPS or pz > room["depth"] + PLACE_EPS:
+            raise HTTPException(400, "Das Regal ragt über den Raum hinaus. Die Position wurde nicht gespeichert.")
+    for other in rows(db, "SELECT * FROM shelves WHERE room_id = ? AND id IS NOT ?", (room_id, shelf_id)):
+        if shelves_overlap(place, (other["x"], other["z"], other["rotation"], other["width"])):
+            raise HTTPException(400, f"Das Regal überlappt mit Regal {other['name']}. Die Position wurde nicht gespeichert.")
+
+
 @app.post("/api/shelves")
 def create_shelf(body: ShelfIn, admin=Depends(require_area("lager")), db=Depends(get_db)):
     check_levels(body.levels)
     room_id = body.room_id if body.room_id is not None else first_room(db)
     check_room(db, room_id)
+    check_shelf_place(db, room_id, None, body.x, body.z, body.rotation % 360, round(body.width, 2))
     try:
         shelf_id = db.execute(
             "INSERT INTO shelves (name, x, z, rotation, room_id, width) VALUES (?, ?, ?, ?, ?, ?)",
@@ -799,6 +838,10 @@ def update_shelf(shelf_id: int, body: ShelfIn, admin=Depends(require_area("lager
     if shelf is None:
         raise HTTPException(404, "Regal nicht gefunden")
     check_levels(body.levels)
+    # Lage nur prüfen, wenn sie sich ändert: Regale, die in älteren Daten schon ungültig stehen, bleiben bearbeitbar
+    place = (body.x, body.z, body.rotation % 360, round(body.width, 2))
+    if place != (shelf["x"], shelf["z"], shelf["rotation"], shelf["width"]):
+        check_shelf_place(db, shelf["room_id"], shelf_id, *place)
     # Weggefallene Reihen oben, dann überzählige Kisten rechts in jeder Reihe; nur wenn sie leer sind
     for box in rows(db, "SELECT id, level, slot FROM boxes WHERE shelf_id = ? AND level > ?", (shelf_id, len(body.levels))):
         box_in_use(db, shelf, box)

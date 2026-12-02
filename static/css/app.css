@@ -284,6 +284,12 @@ td.actions .link + .link { margin-left: 1rem; }
 .plan .shelf .front { stroke: var(--ink); stroke-width: 0.09; }
 .plan .shelf text { fill: var(--ink); font-size: 0.32px; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .plan .shelf.selected rect { stroke: var(--ink); stroke-width: 0.07; }
+/* Ungültige Position (Überlappung oder außerhalb des Raums) und Hilfslinien beim Einrasten */
+.plan .shelf.invalid rect { fill: var(--alert); fill-opacity: 0.22; stroke: var(--alert); stroke-dasharray: 0.12 0.08; }
+.plan .guides line { stroke: var(--ink); stroke-width: 0.025; stroke-dasharray: 0.1 0.08; pointer-events: none; }
+.plan-status { min-height: 1.5em; margin: 0.5rem 0 0; color: var(--alert); font-size: 0.9375rem; }
+.plan-status:empty { display: none; }
+.version { font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 1.25rem; }
 .panel h2 { margin-bottom: 1rem; }
 pre.code { background: var(--bg); padding: 0.75rem; border-radius: var(--radius); overflow-x: auto; font-size: 0.8125rem; margin: 0 0 1rem; }

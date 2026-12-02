@@ -76,11 +76,11 @@ export function createRoom3D(container, { onBoxClick, roomId } = {}) {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       group.add(part(0.05, height, 0.05, sx * (width / 2 - 0.025), height / 2, sz * (depth / 2 - 0.025), materials.frame));
     }
-    // Reihen teilen sich die Höhe gleichmäßig, Reihe 1 ist oben
+    // Reihen teilen sich die Höhe gleichmäßig, Reihe 1 ist unten
     const rowHeight = (height - BOTTOM) / levels.length;
     const boxHeight = Math.min(rowHeight * 0.72, 0.45);
     levels.forEach((count, index) => {
-      const boardY = BOTTOM + (levels.length - 1 - index) * rowHeight;
+      const boardY = BOTTOM + index * rowHeight;
       group.add(part(width, 0.03, depth, 0, boardY, 0, materials.frame));
       const boxes = S.boxes.filter((box) => box.shelf_id === shelf.id && box.level === index + 1);
       // Die Kisten füllen die Reihe komplett und teilen sich die Breite gleichmäßig
@@ -146,17 +146,37 @@ export function createRoom3D(container, { onBoxClick, roomId } = {}) {
     draw();
   }
 
-  // Stellt die Kamera so, dass der ganze Raum ins Bild passt (auch im Hochformat)
+  // Stellt die Kamera so, dass der ganze Raum das Bild füllt (auch im Hochformat):
+  // Die Ecken des Raums werden projiziert, dann Abstand und Bildmitte nachgeführt.
   function resetCamera() {
     const { width, depth } = currentRoom();
-    const tilt = THREE.MathUtils.degToRad(40);
+    const top = SHELF.height;
+    const corners = [0, width].flatMap((x) => [0, top].flatMap((y) => [0, depth].map((z) => new THREE.Vector3(x, y, z))));
+    const tilt = THREE.MathUtils.degToRad(48);
+    const direction = new THREE.Vector3(0, Math.sin(tilt), Math.cos(tilt));
+    const target = new THREE.Vector3(width / 2, top / 2, depth / 2);
     const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-    const tanH = tanV * camera.aspect;
-    const forWidth = (width / 2 + 0.6) / tanH + (depth / 2) * Math.cos(tilt);
-    const forDepth = ((depth * Math.sin(tilt) + SHELF.height * Math.cos(tilt)) / 2 + 0.5) / tanV;
-    const distance = Math.max(forWidth, forDepth) * 1.05;
-    controls.target.set(width / 2, 0.6, depth / 2);
-    camera.position.set(width / 2, 0.6 + distance * Math.sin(tilt), depth / 2 + distance * Math.cos(tilt));
+    const up = new THREE.Vector3();
+    const point = new THREE.Vector3();
+    let distance = Math.max(width, depth) * 1.5;
+    for (let step = 0; step < 6; step++) {
+      camera.position.copy(target).addScaledVector(direction, distance);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const corner of corners) {
+        point.copy(corner).project(camera);
+        minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+        minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+      }
+      // senkrecht mittig setzen, dann so weit heran, dass der Raum 94 % der Breite oder 84 % der Höhe füllt
+      // (oben und unten bleibt Platz für Regalnamen und den Bedienhinweis)
+      up.setFromMatrixColumn(camera.matrixWorld, 1);
+      target.addScaledVector(up, ((minY + maxY) / 2) * distance * tanV);
+      distance *= Math.max(Math.max(-minX, maxX) / 0.94, (maxY - minY) / 2 / 0.84);
+    }
+    controls.target.copy(target);
+    camera.position.copy(target).addScaledVector(direction, distance);
     controls.maxDistance = distance * 2.5;
     controls.update();
     draw();

@@ -77,7 +77,7 @@ function tabEntnommen(body) {
         h('div', { class: 'table-wrap' }, h('table', {},
           h('thead', {}, h('tr', {}, h('th', {}, 'Objekt'), h('th', {}, 'Person'), h('th', { class: 'num' }, 'Menge'), h('th', {}, 'Kategorie'), h('th', {}, 'Kiste'), h('th', {}, ''))),
           h('tbody', {}, rows.map(({ entry, item }) => h('tr', {},
-            h('td', {}, h('strong', {}, item.name), item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null),
+            h('td', {}, h('strong', {}, item.name), item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null, item.assign_only ? h('span', { class: 'tag' }, 'Nur Zuweisung') : null),
             h('td', {}, entry.user_name),
             h('td', { class: 'num' }, `${entry.quantity} ${item.unit}`),
             h('td', {}, categoryName(item) || '–'),
@@ -185,7 +185,7 @@ function tabArtikel(body) {
             h('td', {}, h('strong', {}, item.name)),
             h('td', {}, item.sku || '–'),
             h('td', {}, categoryName(item) || '–'),
-            h('td', {}, item.kind === 'consumable' ? 'Verbrauch' : 'Normal'),
+            h('td', {}, (item.kind === 'consumable' ? 'Verbrauch' : 'Normal') + (item.assign_only ? ', nur Zuweisung' : '')),
             h('td', { class: 'num' + (low ? ' alert' : '') }, `${item.quantity} ${item.unit}` + (lent ? ` (${lent} entnommen)` : '')),
             h('td', { class: 'num' }, item.kind === 'consumable' ? String(item.min_stock) : '–'),
             h('td', {}, item.box_id ? h('span', { class: 'loc' }, boxLabel(item.box_id)) : h('span', { class: 'alert' }, 'Keine Kiste')),
@@ -214,6 +214,7 @@ function openItemForm(item, after, roomId = item?.room_id ?? activeRoom()?.id) {
   const quantity = h('input', { type: 'number', min: 0, step: 1, value: item?.quantity ?? 1 });
   const minStock = h('input', { type: 'number', min: 0, step: 1, value: item?.min_stock ?? 0 });
   const minField = field('Mindestbestand (Warnung, wenn unterschritten)', minStock);
+  const assignOnly = h('input', { type: 'checkbox', checked: Boolean(item?.assign_only) });
   // Die Kistenauswahl zeigt nur Kisten des gewählten Raums
   const room = h('select', { value: String(roomId) }, roomOptions());
   const boxHost = h('div', {});
@@ -239,7 +240,7 @@ function openItemForm(item, after, roomId = item?.room_id ?? activeRoom()?.id) {
     if (!name.value.trim()) return toast('Der Artikel braucht einen Namen.', true);
     const ok = await attempt(async () => {
       const payload = { name: name.value, description: description.value, sku: sku.value, unit: unit.value, kind: kind.value,
-        quantity: number(quantity), min_stock: number(minStock), box_id: box.value ? Number(box.value) : null, room_id: Number(room.value),
+        quantity: number(quantity), min_stock: number(minStock), assign_only: assignOnly.checked, box_id: box.value ? Number(box.value) : null, room_id: Number(room.value),
         category_id: category.value ? Number(category.value) : null };
       const result = await api(item ? `/api/items/${item.id}` : '/api/items', { method: item ? 'PUT' : 'POST', body: payload });
       const file = photo.files[0];
@@ -265,6 +266,7 @@ function openItemForm(item, after, roomId = item?.room_id ?? activeRoom()?.id) {
       h('div', { class: 'cols' }, field('Artikelnummer', sku), field('Einheit', unit)),
       h('div', { class: 'cols' }, field('Kategorie', category), field('Typ', kind)),
       h('div', { class: 'cols' }, field(item?.kind === 'normal' && lentOf(item) ? `Gesamtbestand (${lentOf(item)} entnommen)` : item?.kind === 'consumable' ? 'Vorrat im Lager' : 'Bestand', quantity), minField),
+      h('label', { class: 'check-line' }, assignOnly, h('span', {}, 'Nur zuweisen')),
       h('div', { class: 'cols' }, field('Raum', room), boxHost),
       field(item?.photo ? 'Foto ersetzen' : 'Foto', photo),
       h('div', { class: 'bar', style: 'margin:0.5rem 0 0.75rem' }, h('p', { class: 'muted small grow', style: 'margin:0' }, 'Kiste im Raum antippen, um sie zuzuordnen.'), view.switcher),
@@ -521,7 +523,7 @@ function tabLager(body) {
       const rows = Math.max(1, Math.min(8, Math.round(number(rowCount, counts.length))));
       levels.forEach((input, index) => { counts[index] = number(input, 1); });
       levels = Array.from({ length: rows }, (_, index) => h('input', { type: 'number', min: 1, max: 20, step: 1, value: counts[index] ?? counts[counts.length - 1] ?? 3 }));
-      fill(rowsHost, levels.map((input, index) => field(`Reihe ${index + 1}` + (rows > 1 && index === 0 ? ' (oben)' : rows > 1 && index === rows - 1 ? ' (unten)' : ''), input)));
+      fill(rowsHost, levels.map((input, index) => field(`Reihe ${index + 1}` + (rows > 1 && index === 0 ? ' (unten)' : rows > 1 && index === rows - 1 ? ' (oben)' : ''), input)));
     };
     rowCount.oninput = drawRows;
     drawRows();
@@ -843,7 +845,7 @@ function tabMeldungen(body) {
             h('div', { class: 'title' }, `${report.quantity} × ${item?.name ?? 'Gelöschter Artikel'}`),
             h('div', { class: 'row-meta' }, item ? locTag(item) : null, h('span', {}, `gemeldet von ${report.user_name} am ${day(report.created_at)}`)),
             where ? h('div', { class: 'row-meta' }, where) : null,
-            report.note ? h('p', { style: 'margin:0.4rem 0 0' }, report.note) : null),
+            report.note ? h('p', { style: 'margin:0.5rem 0 0' }, report.note) : null),
           h('div', { class: 'row-side' },
             h('button', { class: 'btn ghost compact', type: 'button', onclick: () => resolve(report, 'dismiss') }, 'Verwerfen'),
             h('button', { class: 'btn compact', type: 'button', onclick: () => resolve(report, 'remove') }, 'Aus Bestand entfernen')));

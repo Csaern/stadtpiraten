@@ -2,3 +2,7 @@ node_modules/
 .env
 build/
 .DS_Store
+
+# Laufzeitdaten der App (Datenbank und Fotos)
+data/lager.db
+data/uploads/

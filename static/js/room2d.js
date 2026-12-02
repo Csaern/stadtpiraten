@@ -1,8 +1,8 @@
-// 2D-Ansicht: jedes Regal von vorn, Reihe 1 oben, Kisten von links nach rechts.
+// 2D-Ansicht: jedes Regal von vorn, Reihe 1 unten, Kisten von links nach rechts.
 import { S, h, fill, shelvesIn, levelsOf } from './core.js';
 
 export function shelfFront(shelf, { marks = new Set(), selected = null, onBoxClick } = {}) {
-  const levels = levelsOf(shelf).map((_, index) => index + 1).map((level) => h('div', { class: 'rack-level' },
+  const levels = levelsOf(shelf).map((_, index) => index + 1).reverse().map((level) => h('div', { class: 'rack-level' },
     S.boxes.filter((box) => box.shelf_id === shelf.id && box.level === level).map((box) => h('button', {
       type: 'button',
       class: 'crate' + (marks.has(box.id) ? ' mark' : '') + (selected === box.id ? ' selected' : ''),

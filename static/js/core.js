@@ -50,7 +50,7 @@ export function boxRoomId(boxId) {
   return box ? byId(S.shelves, box.shelf_id)?.room_id ?? null : null;
 }
 export const boxTitle = (boxId) => `Kiste ${boxLabel(boxId)}` + (S.rooms.length > 1 ? ` · ${roomName(boxRoomId(boxId))}` : '');
-// Kisten pro Reihe eines Regals, von oben nach unten. Die Zahl der Reihen ergibt sich aus den Kisten.
+// Kisten pro Reihe eines Regals, von unten nach oben (Reihe 1 ist die unterste). Die Zahl der Reihen ergibt sich aus den Kisten.
 export function levelsOf(shelf) {
   const boxes = S.boxes.filter((box) => box.shelf_id === shelf.id);
   const rows = Math.max(1, ...boxes.map((box) => box.level));
@@ -101,6 +101,19 @@ export function svg(tag, attrs, ...children) {
   return element;
 }
 
+// Linien-Icons aus einem Satz: 24er-Raster, 1,5 px Strich, Farbe vom umgebenden Text
+const ICONS = {
+  check: ['M4.5 12.5l5 5L19.5 7'],
+  close: ['M6 6l12 12', 'M18 6L6 18'],
+  minus: ['M5 12h14'],
+  plus: ['M5 12h14', 'M12 5v14'],
+  box: ['M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z', 'm3.3 7 8.7 5 8.7-5', 'M12 22V12'],
+};
+export function icon(name, size = 18) {
+  return svg('svg', { class: 'icon', viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 36 / size, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+    ICONS[name].map((d) => svg('path', { d })));
+}
+
 export function toast(message, isError = false) {
   const host = document.getElementById('toasts');
   const element = h('div', { class: 'toast' + (isError ? ' error' : ''), role: isError ? 'alert' : 'status' }, message);
@@ -120,15 +133,15 @@ export function locTag(item) {
 export function thumb(item) {
   return item.photo
     ? h('img', { class: 'thumb', src: `/uploads/${item.photo}`, alt: '', loading: 'lazy' })
-    : h('div', { class: 'thumb', 'aria-hidden': 'true' }, item.name.slice(0, 1).toUpperCase());
+    : h('div', { class: 'thumb', 'aria-hidden': 'true' }, icon('box', 20));
 }
 
 export function stepper({ value = 0, min = 0, max = Infinity, onChange, label = 'Menge' }) {
   let current = Math.max(min, Math.min(max, value));
   let locked = false;
   const output = h('output', {});
-  const minus = h('button', { type: 'button', 'aria-label': `${label} verringern`, onclick: () => change(current - 1) }, '−');
-  const plus = h('button', { type: 'button', 'aria-label': `${label} erhöhen`, onclick: () => change(current + 1) }, '+');
+  const minus = h('button', { type: 'button', 'aria-label': `${label} verringern`, onclick: () => change(current - 1) }, icon('minus'));
+  const plus = h('button', { type: 'button', 'aria-label': `${label} erhöhen`, onclick: () => change(current + 1) }, icon('plus'));
   const sync = () => {
     output.textContent = current;
     minus.disabled = locked || current <= min;
@@ -144,7 +157,7 @@ export function stepper({ value = 0, min = 0, max = Infinity, onChange, label = 
 
 export function openDialog({ title, body, actions = [], wide = false, onClose }) {
   const dialog = h('dialog', { class: 'sheet' + (wide ? ' wide' : '') },
-    h('header', {}, h('h2', {}, title), h('button', { class: 'close', type: 'button', 'aria-label': 'Schließen', onclick: () => dialog.close() }, '✕')),
+    h('header', {}, h('h2', {}, title), h('button', { class: 'close', type: 'button', 'aria-label': 'Schließen', onclick: () => dialog.close() }, icon('close'))),
     h('div', { class: 'sheet-body' }, body),
     actions.length ? h('footer', {}, actions) : null);
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });

@@ -212,7 +212,7 @@ export function viewMeine(main) {
         : h('p', { class: 'muted' }, 'Alles zurückgelegt. Schließe die Rückgabe ab.'),
       open.length ? [h('h3', {}, 'Noch zurücklegen'), h('div', { class: 'list' }, open.map(({ holding, item }) => h('div', { class: 'row' },
         h('div', { class: 'row-main' },
-          h('button', { class: 'title', type: 'button', onclick: () => openBox(item.box_id ?? null) }, item.name, typeTag(item)),
+          h('button', { class: 'title', type: 'button', onclick: () => (item.box_id ? view.focusBox(item.box_id) : openBox(null)) }, item.name, typeTag(item)),
           h('div', { class: 'row-meta' }, h('span', {}, amount(holding, item)), h('span', {}, 'gehört in'), locTag(item))))))] : null,
       done.length ? [h('h3', {}, 'Zurückgelegt'), h('div', { class: 'list' }, done.map(({ item }) => h('div', { class: 'row' },
         h('div', { class: 'row-main' }, h('button', { class: 'title', type: 'button', onclick: () => openBox(item.box_id ?? null) }, item.name, typeTag(item)), h('div', { class: 'row-meta' }, locTag(item))),

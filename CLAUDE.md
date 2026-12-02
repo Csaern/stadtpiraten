@@ -32,7 +32,7 @@ static/js/core.js        Zustand S, api(), reload(), h()/fill()/svg(), Dialog, M
 static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
 static/js/pick.js        Gegenstände raussuchen (Entnahme)
 static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
-static/js/room3d.js      3D-Raum mit Wänden (Three.js, OrbitControls)
+static/js/room3d.js      3D-Raum mit Wänden (Three.js, OrbitControls), Kamerafahrt zum Regal, Kistennummern, halbtransparente Regale
 static/js/room2d.js      2D-Regalfronten
 static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), Artikel je Raum und Kategorien, Räume (Regale, Wände), Nutzer und Teams
 ```
@@ -68,6 +68,8 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - **Mindestbestand:** Warnung bei Verbrauchsmaterial, wenn quantity < min_stock.
 - **Keine Historie:** Es zählt nur der aktuelle Stand.
 - **Räume:** `locTag(item)` zeigt überall Raum und Kistennummer. Die Raumansicht (`roomStage`) hat eine Raumauswahl, sobald es mehrere Räume gibt, und wechselt automatisch in einen Raum mit markierten Kisten. Im Bestand filtert eine Raumauswahl Liste und Katalog. Einen Raum löschen geht nur ohne Artikel und nie beim letzten Raum; Regale, Kisten und Wände gehen mit.
+- **Raumansicht 3D:** Ein Tipp auf ein Regal (Rahmen, Böden, freier Platz im Regal oder der Regalname, nicht eine Kiste) fährt die Kamera vor das Regal (`focusOn()` in `room3d.js`); der Knopf „Ganzer Raum“ (`.stage-back`, in `stage.js`) führt zurück. Am herangezoomten Regal tragen die Kisten ihre Nummer (`labelBoxes()`). Regale zwischen Kamera und einer markierten Kiste oder dem herangezoomten Regal werden halbtransparent (`updateGhosts()`), ihre Kisten lassen Tipps durch; markierte Kisten bleiben deckend grün. Feste Wände werden nicht durchsichtig.
+- **Zur Kiste springen:** `roomStage().focusBox(boxId)` wechselt bei Bedarf den Raum und zeigt die Kiste, ohne sie zu öffnen: in 3D per Kamerafahrt, in 2D durch Blättern zur Kiste mit Fokus und Rahmen. Genutzt von den Listen „Noch offen“ (Raussuchen) und „Noch zurücklegen“ (Bei mir); geöffnet wird die Kiste erst beim Tipp auf die Kiste. Artikel ohne Kiste öffnen weiter direkt den Dialog.
 - **Verwaltung:** Im Artikelformular zeigt eine Raumansicht (`roomStage` mit `fixedRoom`) den gewählten Raum; Kiste antippen wählt sie aus, die gewählte Kiste ist markiert. Unter „Artikel“ eine eingeklappte Liste je Raum, unter „Entnommen“ je Raum eingeklappt, wer was hat, mit Filter nach Raum, Objekt und Person.
 - **Lageraufbau:** Tiefe 0,6 m gilt für alle Regale, die Höhe hängt von den Reihen ab: 1 Reihe 0,6 m, 2 Reihen 1,2 m, ab 3 Reihen 1,8 m. Länge und Zahl der Reihen (1–8) sind je Regal einstellbar, im Grundriss lassen sich die Enden des gewählten Regals ziehen. Die Reihen teilen sich die Höhe, die Kisten einer Reihe füllen sie komplett und teilen sich die Länge gleichmäßig. Kisten, Reihen und Regale mit Inhalt lassen sich nicht entfernen, der Inhalt muss vorher umgelagert werden.
 
@@ -84,7 +86,7 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - Schreibende Routen rufen `db.commit()` ausdrücklich auf.
 - Design minimalistisch: Farben nur über CSS-Variablen in `app.css` (hell und dunkel). Grün (`--mark`) steht ausschließlich für markierte Kisten im Raum.
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
-- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen; sie wird oben rechts angezeigt.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.1); sie wird oben rechts neben dem Namen angezeigt.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 

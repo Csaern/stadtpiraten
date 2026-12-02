@@ -29,6 +29,7 @@ app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), re
 app/seed.py    Beispieldaten
 static/js/app.js         Anmeldung, Navigation, Routing über location.hash, VERSION
 static/js/core.js        Zustand S, api(), reload(), h()/fill()/svg(), Dialog, Mengenwähler
+static/js/start.js       Startseite (Bei mir, Merkliste in Kurzform, Zahlen für die Verwaltung)
 static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
 static/js/pick.js        Gegenstände raussuchen (Entnahme)
 static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
@@ -57,6 +58,7 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 
 - **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
 
+- **Start** (`#start`, `viewStart()` in `start.js`): erste Seite nach der Anmeldung, erster Punkt der Navigation und Ziel des Markenlinks oben links; unbekannte Adressen landen hier. Zeigt den Knopf „Gegenstände raussuchen“, was man gerade hat (mit Kistennummer) und die ersten fünf Einträge der Merkliste, jeweils mit einem Satz und Verweis auf den Bestand, wenn nichts da ist. Mit dem Bereich „meldungen“ zusätzlich die Zahl offener Schadensmeldungen und unterschrittener Mindestbestände mit Verweis in die Verwaltung. Nur Anzeige, keine eigenen Buchungen.
 - **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie und Filter. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
 - **Merkliste** reserviert nichts und hat keine Ablaufzeit. Vormerken geht höchstens bis zur gerade verfügbaren Menge (Server prüft in `set_wish`); ist nichts verfügbar, ist „Merken“ gesperrt. Eine ältere höhere Menge bleibt stehen und lässt sich nur verringern.
 - **Entnahme:** Raumansicht markiert Kisten mit offenen Merklisten-Artikeln grün. Kiste antippen, Menge mit +/− anpassen, Haken setzt `picked`. Gebucht wird erst über „Entnahme abschließen“ (`POST /api/checkout`) mit korrigierbarer Liste. Auch Artikel ohne Merkliste können entnommen werden.
@@ -84,7 +86,8 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - Schreibende Routen rufen `db.commit()` ausdrücklich auf.
 - Design minimalistisch: Farben nur über CSS-Variablen in `app.css` (hell und dunkel). Grün (`--mark`) steht ausschließlich für markierte Kisten im Raum.
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
-- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen; sie wird oben rechts angezeigt.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.2); sie wird oben rechts neben dem Namen angezeigt.
+- Die untere Navigation auf dem Smartphone lässt sich seitlich schieben, wenn nicht alle Punkte passen; der aktive Punkt wird ins Bild geholt.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 

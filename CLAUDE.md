@@ -28,7 +28,7 @@ app/db.py      Schema, Verbindung, get_db()
 app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), require_area()
 app/seed.py    Beispieldaten
 static/js/app.js         Anmeldung, Navigation, Routing über location.hash, VERSION
-static/js/core.js        Zustand S, api(), reload(), h()/fill()/svg(), Dialog, Mengenwähler
+static/js/core.js        Zustand S, api(), reload(), attempt() mit „Erneut versuchen“, Ladeanzeige und Sperre, Offline-Hinweis, h()/fill()/svg(), Dialog, Mengenwähler
 static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
 static/js/pick.js        Gegenstände raussuchen (Entnahme)
 static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
@@ -57,6 +57,8 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 
 - **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
 
+- **Rückmeldung:** Solange eine Anfrage läuft, setzt `api()` in `core.js` `data-busy` am `<html>`: oben läuft der Balken `#progress` (150 ms verzögert), und Klicks auf Schaltflächen sowie das Absenden von Formularen werden abgefangen, damit nichts doppelt gebucht wird. Der Fokus bleibt dabei stehen; Links und Eingabefelder sind nicht gesperrt. Beim ersten Laden steht „Lager wird geladen“.
+- **Schwaches Netz:** Anfragen brechen nach 15 s ab (Uploads 60 s). Scheitert eine Anfrage an der Verbindung (`error.network`), fragt `attempt()` mit einem bleibenden Hinweis „Erneut versuchen“ / „Abbrechen“ und wartet; der Aufrufer läuft erst danach weiter, offene Dialoge und Eingaben bleiben stehen. Jede schreibende Anfrage trägt `X-Request-Id` (Versuch, laufende Nummer, Prüfsumme des Inhalts). Die Middleware `no_double_booking` in `main.py` merkt sich erfolgreiche Antworten je Sitzung und Kennung (im Speicher, 500 Einträge) und liefert sie bei einer Wiederholung zurück, statt erneut zu buchen. `#offline` zeigt einen Hinweis, solange das Gerät offline ist oder der Server zuletzt nicht erreichbar war. Kein Service Worker, kein Manifest.
 - **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie und Filter. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
 - **Merkliste** reserviert nichts und hat keine Ablaufzeit. Vormerken geht höchstens bis zur gerade verfügbaren Menge (Server prüft in `set_wish`); ist nichts verfügbar, ist „Merken“ gesperrt. Eine ältere höhere Menge bleibt stehen und lässt sich nur verringern.
 - **Entnahme:** Raumansicht markiert Kisten mit offenen Merklisten-Artikeln grün. Kiste antippen, Menge mit +/− anpassen, Haken setzt `picked`. Gebucht wird erst über „Entnahme abschließen“ (`POST /api/checkout`) mit korrigierbarer Liste. Auch Artikel ohne Merkliste können entnommen werden.
@@ -84,7 +86,8 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - Schreibende Routen rufen `db.commit()` ausdrücklich auf.
 - Design minimalistisch: Farben nur über CSS-Variablen in `app.css` (hell und dunkel). Grün (`--mark`) steht ausschließlich für markierte Kisten im Raum.
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
-- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen; sie wird oben rechts angezeigt.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.5); sie wird oben rechts neben dem Namen angezeigt.
+- Schreibende Aufrufe im Frontend immer über `attempt(() => api(...))`, sonst fehlen Rückfrage und Schutz vor doppelter Buchung.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 

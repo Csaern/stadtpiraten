@@ -4,6 +4,9 @@ import { viewBestand, viewMerkliste, viewMeine } from './views-user.js';
 import { viewPick } from './pick.js';
 import { viewAdmin } from './admin.js';
 
+// Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
+export const VERSION = '0.4.5';
+
 const root = document.getElementById('app');
 const routes = {
   bestand: { label: 'Bestand', view: viewBestand },
@@ -17,10 +20,14 @@ let drawNav = () => {};
 document.addEventListener('lager:state', () => drawNav());
 
 async function start() {
+  // Erstes Laden: solange nichts da ist, steht ein Hinweis (der Balken oben läuft über data-busy)
+  if (!root.childElementCount) fill(root, h('main', { class: 'loading', role: 'status' }, h('p', { class: 'muted' }, 'Lager wird geladen')));
   try { await reload(); }
   catch (error) {
     if (error.status === 401) return showLogin();
-    return fill(root, h('main', {}, h('h1', {}, 'Der Server antwortet nicht'), h('p', {}, 'Läuft „python run.py“ noch? Danach die Seite neu laden.')));
+    return fill(root, h('main', {}, h('h1', {}, 'Der Server antwortet nicht'),
+      h('p', {}, error.network ? 'Es besteht keine Verbindung zum Server. Prüfe das WLAN und ob „python run.py“ noch läuft.' : 'Läuft „python run.py“ noch?'),
+      h('button', { class: 'btn', type: 'button', onclick: start }, 'Erneut versuchen')));
   }
   showShell();
 }
@@ -53,7 +60,7 @@ function showShell() {
   fill(root,
     h('header', { class: 'top' },
       h('a', { class: 'brand', href: '#bestand' }, 'Übersicht'), nav,
-      h('div', { class: 'who' }, h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
+      h('div', { class: 'who' }, h('span', { class: 'version', title: 'Version der App' }, `v${VERSION}`), h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
     main);
 
   drawNav = () => {

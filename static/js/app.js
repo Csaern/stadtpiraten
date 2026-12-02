@@ -3,12 +3,14 @@ import { S, api, reload, attempt, h, fill, can, canManage, myHoldings, lowStock 
 import { viewBestand, viewMerkliste, viewMeine } from './views-user.js';
 import { viewPick } from './pick.js';
 import { viewAdmin } from './admin.js';
+import { viewStart } from './start.js';
 
 // Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
-export const VERSION = '0.4.1';
+export const VERSION = '0.4.2';
 
 const root = document.getElementById('app');
 const routes = {
+  start: { label: 'Start', view: viewStart },
   bestand: { label: 'Bestand', view: viewBestand },
   merkliste: { label: 'Merkliste', view: viewMerkliste, count: () => S.wishlist.length },
   raussuchen: { label: 'Raussuchen', view: viewPick },
@@ -55,7 +57,7 @@ function showShell() {
   const logout = async () => { await attempt(() => api('/api/logout', { method: 'POST' })); location.hash = ''; showLogin(); };
   fill(root,
     h('header', { class: 'top' },
-      h('a', { class: 'brand', href: '#bestand' }, 'Übersicht'), nav,
+      h('a', { class: 'brand', href: '#start' }, 'Übersicht'), nav,
       h('div', { class: 'who' }, h('span', { class: 'version', title: 'Version der App' }, `v${VERSION}`), h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
     main);
 
@@ -65,6 +67,8 @@ function showShell() {
       const count = route.count?.() || 0;
       return h('a', { href: `#${key}`, 'aria-current': key === active ? 'page' : null }, route.label, count ? h('span', { class: 'count' }, String(count)) : null);
     }));
+    // Auf dem Smartphone passt die Leiste nicht immer ganz ins Bild: den aktiven Punkt sichtbar halten
+    nav.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   const show = () => {
     cleanup?.(); cleanup = null;
@@ -83,7 +87,7 @@ function showShell() {
 function currentRoute() {
   const [key, ...rest] = location.hash.replace(/^#/, '').split('/');
   const known = routes[key] && (!routes[key].admin || canManage());
-  return { key: known ? key : 'bestand', rest: rest.join('/') };
+  return { key: known ? key : 'start', rest: rest.join('/') };
 }
 
 start();

@@ -28,8 +28,8 @@ app/db.py      Schema, Verbindung, get_db()
 app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), require_area()
 app/seed.py    Beispieldaten
 static/js/app.js         Anmeldung, Navigation, Routing über location.hash, VERSION
-static/js/core.js        Zustand S, api(), reload(), h()/fill()/svg(), Dialog, Mengenwähler
 static/js/start.js       Startseite (Bei mir, Merkliste in Kurzform, Zahlen für die Verwaltung)
+static/js/core.js        Zustand S, api(), reload(), attempt() mit „Erneut versuchen“, Ladeanzeige und Sperre, Offline-Hinweis, h()/fill()/svg(), Dialog, Mengenwähler
 static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
 static/js/pick.js        Gegenstände raussuchen (Entnahme)
 static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
@@ -60,6 +60,8 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 
 - **Start** (`#start`, `viewStart()` in `start.js`): erste Seite nach der Anmeldung, erster Punkt der Navigation und Ziel des Markenlinks oben links; unbekannte Adressen landen hier. Zeigt den Knopf „Gegenstände raussuchen“, was man gerade hat (mit Kistennummer) und die ersten fünf Einträge der Merkliste, jeweils mit einem Satz und Verweis auf den Bestand, wenn nichts da ist. Mit dem Bereich „meldungen“ zusätzlich die Zahl offener Schadensmeldungen und unterschrittener Mindestbestände mit Verweis in die Verwaltung. Nur Anzeige, keine eigenen Buchungen.
 - **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie. Über beiden stehen dieselben Filter (`filters` und `filterBar()` in `views-user.js`): eine Auswahl „Alle Kategorien“ bzw. eine Kategorie (nur Kategorien mit Artikeln im gewählten Raum, dazu „Ohne Kategorie“) und das Häkchen „Verfügbar“ (`availableOf(item) > 0`), das nach dem Laden der Seite gesetzt ist. Filter, Raumauswahl und Suche wirken zusammen; die Filter bleiben beim Wechsel zwischen Liste und Katalog erhalten, bis die Seite neu geladen wird. Passt nichts, hebt „Alle Artikel zeigen“ Kategorie, Häkchen und Suche auf. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
+- **Rückmeldung:** Solange eine Anfrage läuft, setzt `api()` in `core.js` `data-busy` am `<html>`: oben läuft der Balken `#progress` (150 ms verzögert), und Klicks auf Schaltflächen sowie das Absenden von Formularen werden abgefangen, damit nichts doppelt gebucht wird. Der Fokus bleibt dabei stehen; Links und Eingabefelder sind nicht gesperrt. Beim ersten Laden steht „Lager wird geladen“.
+- **Schwaches Netz:** Anfragen brechen nach 15 s ab (Uploads 60 s). Scheitert eine Anfrage an der Verbindung (`error.network`), fragt `attempt()` mit einem bleibenden Hinweis „Erneut versuchen“ / „Abbrechen“ und wartet; der Aufrufer läuft erst danach weiter, offene Dialoge und Eingaben bleiben stehen. Jede schreibende Anfrage trägt `X-Request-Id` (Versuch, laufende Nummer, Prüfsumme des Inhalts). Die Middleware `no_double_booking` in `main.py` merkt sich erfolgreiche Antworten je Sitzung und Kennung (im Speicher, 500 Einträge) und liefert sie bei einer Wiederholung zurück, statt erneut zu buchen. `#offline` zeigt einen Hinweis, solange das Gerät offline ist oder der Server zuletzt nicht erreichbar war. Kein Service Worker, kein Manifest.
 - **Merkliste** reserviert nichts und hat keine Ablaufzeit. Vormerken geht höchstens bis zur gerade verfügbaren Menge (Server prüft in `set_wish`); ist nichts verfügbar, ist „Merken“ gesperrt. Eine ältere höhere Menge bleibt stehen und lässt sich nur verringern.
 - **Entnahme:** Raumansicht markiert Kisten mit offenen Merklisten-Artikeln grün. Kiste antippen, Menge mit +/− anpassen, Haken setzt `picked`. Gebucht wird erst über „Entnahme abschließen“ (`POST /api/checkout`) mit korrigierbarer Liste. Auch Artikel ohne Merkliste können entnommen werden.
 - **Normale Gegenstände:** Entnahme erzeugt einen holdings-Eintrag. Mehrere Nutzer können Teilmengen desselben Artikels halten.
@@ -90,6 +92,7 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
 - Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.6); sie wird oben rechts neben dem Namen angezeigt.
 - Die untere Navigation auf dem Smartphone lässt sich seitlich schieben, wenn nicht alle Punkte passen; der aktive Punkt wird ins Bild geholt.
+- Schreibende Aufrufe im Frontend immer über `attempt(() => api(...))`, sonst fehlen Rückfrage und Schutz vor doppelter Buchung.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 

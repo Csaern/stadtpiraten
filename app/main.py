@@ -3,6 +3,7 @@ import csv
 import io
 import secrets
 import sqlite3
+from collections import OrderedDict
 from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -28,6 +29,35 @@ async def no_stale_files(request: Request, call_next):
     if not request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
+
+
+# Antworten auf schreibende Anfragen, nach Sitzung und Kennung (X-Request-Id). Die App wiederholt eine Anfrage
+# mit derselben Kennung, wenn die Verbindung abriss („Erneut versuchen“). War die erste doch angekommen,
+# kommt hier die gespeicherte Antwort zurück, statt ein zweites Mal zu buchen. Nur im Speicher, höchstens 500 Einträge.
+REPLAY_LIMIT = 500
+replayed = OrderedDict()
+
+
+@app.middleware("http")
+async def no_double_booking(request: Request, call_next):
+    request_id = request.headers.get("x-request-id")
+    if not request_id or request.method in ("GET", "HEAD") or not request.url.path.startswith("/api/") \
+            or request.url.path in ("/api/login", "/api/logout"):
+        return await call_next(request)
+    key = (request.cookies.get(COOKIE, ""), request.method, request.url.path, request_id)
+    if key in replayed:
+        status, body, media_type = replayed[key]
+        return Response(content=body, status_code=status, media_type=media_type)
+    response = await call_next(request)
+    if not 200 <= response.status_code < 300:
+        return response
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    replayed[key] = (response.status_code, body, response.media_type or response.headers.get("content-type"))
+    while len(replayed) > REPLAY_LIMIT:
+        replayed.popitem(last=False)
+    answer = Response(content=body, status_code=response.status_code)
+    answer.raw_headers = response.raw_headers
+    return answer
 
 
 # ---------- Hilfsfunktionen ----------

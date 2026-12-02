@@ -22,10 +22,14 @@ let drawNav = () => {};
 document.addEventListener('lager:state', () => drawNav());
 
 async function start() {
+  // Erstes Laden: solange nichts da ist, steht ein Hinweis (der Balken oben läuft über data-busy)
+  if (!root.childElementCount) fill(root, h('main', { class: 'loading', role: 'status' }, h('p', { class: 'muted' }, 'Lager wird geladen')));
   try { await reload(); }
   catch (error) {
     if (error.status === 401) return showLogin();
-    return fill(root, h('main', {}, h('h1', {}, 'Der Server antwortet nicht'), h('p', {}, 'Läuft „python run.py“ noch? Danach die Seite neu laden.')));
+    return fill(root, h('main', {}, h('h1', {}, 'Der Server antwortet nicht'),
+      h('p', {}, error.network ? 'Es besteht keine Verbindung zum Server. Prüfe das WLAN und ob „python run.py“ noch läuft.' : 'Läuft „python run.py“ noch?'),
+      h('button', { class: 'btn', type: 'button', onclick: start }, 'Erneut versuchen')));
   }
   showShell();
 }

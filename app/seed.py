@@ -9,7 +9,7 @@ DEMO_USERS = [
     ("Ben", "ben", "ben", "user"),
 ]
 
-# 12 Regale in 3 Gängen, jeweils Kisten pro Reihe (oben, Mitte, unten)
+# 12 Regale in 3 Gängen, jeweils Kisten pro Reihe (unten, Mitte, oben)
 SHELF_LEVELS = [
     (4, 4, 3), (6, 5, 4), (8, 6, 4), (3, 3, 2),
     (5, 5, 5), (4, 6, 8), (2, 3, 4), (6, 6, 6),
@@ -57,7 +57,7 @@ ITEMS = [
     ("Schleifpapier", "Körnung 120, 10 Bogen je Packung", "VB-010", "Packung", "consumable", 6, 2, "N-2-1"),
 ]
 
-# Zweiter Raum mit zwei Regalen (Name, x, z, Drehung, Länge, Kisten pro Reihe von oben)
+# Zweiter Raum mit zwei Regalen (Name, x, z, Drehung, Länge, Kisten pro Reihe von unten)
 WORKSHOP_SHELVES = [("M", 1.8, 0.6, 0, 3.0, (3, 3, 3)), ("N", 5.4, 2.5, 90, 1.5, (1, 2, 2, 3))]
 
 

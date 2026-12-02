@@ -1,8 +1,8 @@
 // Ansichten für alle Nutzer: Bestand, Merkliste und "Bei mir" (Rückgabe).
 import { roomStage } from './stage.js';
-import { S, api, reload, attempt, h, fill, toast, byId, boxTitle, categoryName, roomName, canBorrow, roomAllowed, availableOf, holdersOf, wishOf, myHoldings, statusText, locTag, thumb, stepper, openDialog, openReportDialog } from './core.js';
+import { S, api, reload, attempt, h, fill, toast, byId, boxTitle, categoryName, roomName, canBorrow, roomAllowed, availableOf, holdersOf, wishOf, myHoldings, statusText, locTag, thumb, icon, stepper, openDialog, openReportDialog } from './core.js';
 
-const typeTag = (item) => (item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null);
+const typeTag = (item) => [item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null, item.assign_only ? h('span', { class: 'tag' }, 'Nur Zuweisung') : null];
 
 async function setWish(item, quantity, after) {
   if (await attempt(() => api(`/api/wishlist/${item.id}`, { method: 'PUT', body: { quantity } }))) { await reload(); after(); }
@@ -25,9 +25,11 @@ function openItemDialog(item, after) {
 
 function wishControl(item, redraw) {
   const wish = wishOf(item);
+  const available = availableOf(item);
+  // Vormerken geht höchstens bis zur verfügbaren Menge; eine ältere höhere Menge lässt sich nur verringern
   return wish
-    ? stepper({ value: wish.quantity, min: 0, label: `Menge ${item.name}`, onChange: (quantity) => setWish(item, quantity, redraw) })
-    : h('button', { class: 'btn ghost compact', type: 'button', onclick: () => setWish(item, 1, redraw) }, 'Merken');
+    ? stepper({ value: wish.quantity, min: 0, max: Math.max(available, wish.quantity), label: `Menge ${item.name}`, onChange: (quantity) => setWish(item, quantity, redraw) })
+    : h('button', { class: 'btn ghost compact', type: 'button', disabled: available < 1, onclick: () => setWish(item, 1, redraw) }, 'Merken');
 }
 
 function itemRow(item, redraw) {
@@ -42,7 +44,7 @@ function itemCard(item, redraw) {
   const open = () => openItemDialog(item, redraw);
   return h('article', { class: 'card' },
     h('button', { class: 'card-photo', type: 'button', tabIndex: -1, 'aria-hidden': 'true', onclick: open },
-      item.photo ? h('img', { src: `/uploads/${item.photo}`, alt: '', loading: 'lazy' }) : h('span', {}, item.name.slice(0, 1).toUpperCase())),
+      item.photo ? h('img', { src: `/uploads/${item.photo}`, alt: '', loading: 'lazy' }) : icon('box', 32)),
     h('div', { class: 'card-body' },
       h('button', { class: 'title', type: 'button', onclick: open }, item.name, typeTag(item)),
       item.description ? h('p', { class: 'card-text' }, item.description) : null,
@@ -128,7 +130,7 @@ export function viewMerkliste(main) {
             h('div', { class: 'row-meta' }, locTag(item),
               !canBorrow(item) ? h('span', { class: 'alert' }, 'Keine Freigabe für dein Team')
                 : wish.quantity > available ? h('span', { class: 'alert' }, available ? `Nur noch ${available} verfügbar` : 'Zurzeit nicht verfügbar') : null)),
-          h('div', { class: 'row-side' }, stepper({ value: wish.quantity, min: 0, label: `Menge ${item.name}`, onChange: (quantity) => setWish(item, quantity, draw) })));
+          h('div', { class: 'row-side' }, stepper({ value: wish.quantity, min: 0, max: Math.max(available, wish.quantity), label: `Menge ${item.name}`, onChange: (quantity) => setWish(item, quantity, draw) })));
       })),
       h('div', { class: 'sticky-action' }, h('a', { class: 'btn block', href: '#raussuchen' }, 'Im Lager raussuchen')));
   };
@@ -155,7 +157,7 @@ export function viewMeine(main) {
     const here = entries().filter(({ item }) => selected.has(item.id) && (item.box_id ?? null) === boxId);
     const row = ({ holding, item }) => {
       const control = stepper({ value: placed.get(item.id) ?? holding.quantity, min: 0, max: holding.quantity, label: `Menge ${item.name}` });
-      const check = h('button', { class: 'check', type: 'button', 'aria-label': `${item.name} zurückgelegt` }, '✓');
+      const check = h('button', { class: 'check', type: 'button', 'aria-label': `${item.name} zurückgelegt` }, icon('check', 20));
       const sync = () => { check.setAttribute('aria-pressed', String(placed.has(item.id))); control.lock(placed.has(item.id)); };
       check.onclick = () => {
         if (placed.has(item.id)) placed.delete(item.id);
@@ -187,7 +189,7 @@ export function viewMeine(main) {
     fill(body,
       h('p', { class: 'muted' }, 'Hake an, was du zurück ins Lager bringst.'),
       h('div', { class: 'list' }, all.map(({ holding, item }) => h('div', { class: 'row' },
-        h('button', { class: 'check', type: 'button', 'aria-pressed': String(selected.has(item.id)), 'aria-label': `${item.name} zurückgeben`, onclick: () => toggle(item) }, '✓'),
+        h('button', { class: 'check', type: 'button', 'aria-pressed': String(selected.has(item.id)), 'aria-label': `${item.name} zurückgeben`, onclick: () => toggle(item) }, icon('check', 20)),
         h('div', { class: 'row-main' },
           h('div', { class: 'title' }, item.name, typeTag(item)),
           h('div', { class: 'row-meta' }, h('span', {}, amount(holding, item)), h('span', {}, 'gehört in'), locTag(item),
@@ -217,7 +219,7 @@ export function viewMeine(main) {
         h('div', { class: 'row-side' }, h('strong', {}, `${placed.get(item.id)} ${item.unit}`)))))] : null,
       h('div', { class: 'sticky-action' },
         done.length ? h('button', { class: 'btn block', type: 'button', onclick: () => openReturnDialog(done.map((entry) => ({ ...entry, quantity: placed.get(entry.item.id) })), () => { selected.clear(); setReturning(false); }) }, `Rückgabe abschließen (${done.length})`) : null,
-        h('button', { class: 'btn ghost block', type: 'button', style: done.length ? 'margin-top:0.5rem' : null, onclick: () => setReturning(false) }, 'Zurück zur Auswahl')));
+        h('button', { class: 'btn ghost block', type: 'button', onclick: () => setReturning(false) }, 'Zurück zur Auswahl')));
   }
 
   const draw = () => {

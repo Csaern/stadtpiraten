@@ -52,7 +52,11 @@ def box_room(db, box_id: int) -> int:
 
 
 def can_borrow(perms, item) -> bool:
-    """Raum muss freigegeben sein; Artikel ohne Kategorie sind für alle mit Raumzugriff da."""
+    """Raum muss freigegeben sein; Artikel ohne Kategorie sind für alle mit Raumzugriff da.
+    Artikel mit „nur zuweisen“ sieht und entnimmt nur, wer den Bereich „entnommen“ (Zuweisen) hat;
+    beim Abschluss der Entnahme werden sie nicht auf ihn selbst, sondern auf die gewählten Personen gebucht."""
+    if item["assign_only"]:
+        return "entnommen" in perms["areas"]
     room_ok = perms["rooms"] is None or item["room_id"] in perms["rooms"]
     category_ok = item["category_id"] is None or perms["categories"] is None or item["category_id"] in perms["categories"]
     return room_ok and category_ok
@@ -60,6 +64,8 @@ def can_borrow(perms, item) -> bool:
 
 def check_borrow(db, user, item):
     if not can_borrow(permissions(db, user["id"]), item):
+        if item["assign_only"]:
+            raise HTTPException(403, f"„{item['name']}“ kann nur von der Verwaltung zugewiesen werden")
         raise HTTPException(403, f"Für „{item['name']}“ hat keines deiner Teams eine Freigabe")
 
 
@@ -231,6 +237,8 @@ class PickIn(BaseModel):
 class Line(BaseModel):
     item_id: int
     quantity: int = Field(ge=0, le=100000)
+    # Nur bei Artikeln mit „nur zuweisen“: je Stück die Person, die es bekommt
+    user_ids: Optional[List[int]] = Field(default=None, max_length=1000)
 
 
 class LinesIn(BaseModel):
@@ -245,6 +253,11 @@ def set_wish(item_id: int, body: QuantityIn, user=Depends(current_user), db=Depe
         db.execute("DELETE FROM wishlist WHERE user_id = ? AND item_id = ?", (user["id"], item_id))
     else:
         check_borrow(db, user, item)
+        # Höchstens so viel vormerken, wie gerade verfügbar ist. Eine bestehende höhere Menge darf bleiben oder sinken.
+        free = available(db, item)
+        wish = db.execute("SELECT quantity FROM wishlist WHERE user_id = ? AND item_id = ?", (user["id"], item_id)).fetchone()
+        if body.quantity > free and body.quantity > (wish["quantity"] if wish else 0):
+            raise HTTPException(409, f"Von „{item['name']}“ sind nur {free} verfügbar" if free else f"„{item['name']}“ ist zurzeit nicht verfügbar")
         db.execute(
             "INSERT INTO wishlist (user_id, item_id, quantity) VALUES (?, ?, ?) "
             "ON CONFLICT (user_id, item_id) DO UPDATE SET quantity = excluded.quantity",
@@ -277,7 +290,8 @@ def pick(item_id: int, body: PickIn, user=Depends(current_user), db=Depends(get_
 
 @app.post("/api/checkout")
 def checkout(body: LinesIn, user=Depends(current_user), db=Depends(get_db)):
-    """Entnahme abschließen: normale Gegenstände gehen an den Nutzer, Verbrauch wird abgebucht."""
+    """Entnahme abschließen: normale Gegenstände gehen an den Nutzer, Verbrauch wird abgebucht.
+    Artikel mit „nur zuweisen“ gehen Stück für Stück an die in user_ids genannten Personen."""
     notes = []
     perms = permissions(db, user["id"])
     for line in body.items:
@@ -285,13 +299,22 @@ def checkout(body: LinesIn, user=Depends(current_user), db=Depends(get_db)):
         if item is None:
             continue
         if not can_borrow(perms, item):
-            notes.append(f"{item['name']}: keine Freigabe für dein Team")
+            notes.append(f"{item['name']}: " + ("kann nur zugewiesen werden" if item["assign_only"] else "keine Freigabe für dein Team"))
             db.execute("DELETE FROM wishlist WHERE user_id = ? AND item_id = ?", (user["id"], item["id"]))
             continue
         quantity = min(line.quantity, available(db, item))
+        if item["assign_only"]:
+            people = line.user_ids or []
+            if len(people) != line.quantity or len(existing_ids(db, "users", people)) != len(set(people)):
+                # Ohne vollständige Angabe nichts buchen, der Eintrag bleibt auf der Merkliste
+                notes.append(f"{item['name']}: es fehlt, wem die Stücke zugewiesen werden")
+                continue
+            for person_id in people[:quantity]:
+                book_out(db, item, person_id, 1)
+        else:
+            book_out(db, item, user["id"], quantity)
         if quantity < line.quantity:
             notes.append(f"{item['name']}: nur {quantity} von {line.quantity} verfügbar")
-        book_out(db, item, user["id"], quantity)
         db.execute("DELETE FROM wishlist WHERE user_id = ? AND item_id = ?", (user["id"], item["id"]))
     db.commit()
     return {"notes": notes}
@@ -422,6 +445,7 @@ class ItemIn(BaseModel):
     kind: Literal["normal", "consumable"]
     quantity: int = Field(ge=0, le=100000)
     min_stock: int = Field(default=0, ge=0, le=100000)
+    assign_only: bool = False
     box_id: Optional[int] = None
     category_id: Optional[int] = None
     room_id: Optional[int] = None
@@ -462,14 +486,14 @@ def item_room(db, body: ItemIn) -> int:
 def item_values(db, body: ItemIn):
     min_stock = body.min_stock if body.kind == "consumable" else 0
     return (body.name.strip(), body.description.strip(), body.sku.strip(), body.unit.strip() or "Stück",
-            body.kind, body.quantity, min_stock, body.box_id, body.category_id, item_room(db, body))
+            body.kind, body.quantity, min_stock, int(body.assign_only), body.box_id, body.category_id, item_room(db, body))
 
 
 @app.post("/api/items")
 def create_item(body: ItemIn, admin=Depends(require_area("artikel")), db=Depends(get_db)):
     item_id = db.execute(
-        "INSERT INTO items (name, description, sku, unit, kind, quantity, min_stock, box_id, category_id, room_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO items (name, description, sku, unit, kind, quantity, min_stock, assign_only, box_id, category_id, room_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         item_values(db, body),
     ).lastrowid
     db.commit()
@@ -486,9 +510,12 @@ def update_item(item_id: int, body: ItemIn, admin=Depends(require_area("artikel"
         raise HTTPException(409, f"Menge zu klein: {out} Stück sind gerade entnommen")
     db.execute(
         "UPDATE items SET name = ?, description = ?, sku = ?, unit = ?, kind = ?, quantity = ?, "
-        "min_stock = ?, box_id = ?, category_id = ?, room_id = ? WHERE id = ?",
+        "min_stock = ?, assign_only = ?, box_id = ?, category_id = ?, room_id = ? WHERE id = ?",
         item_values(db, body) + (item["id"],),
     )
+    if body.assign_only:
+        # Nicht mehr ausleihbar: offene Vormerkungen entfallen
+        db.execute("DELETE FROM wishlist WHERE item_id = ?", (item["id"],))
     db.commit()
     return {"id": item_id}
 
@@ -642,7 +669,7 @@ class ShelfIn(BaseModel):
     z: float
     rotation: float = 0
     width: float = Field(default=2.0, ge=0.5, le=8)
-    levels: List[int] = Field(min_length=1, max_length=8)  # Kisten pro Reihe, von oben nach unten
+    levels: List[int] = Field(min_length=1, max_length=8)  # Kisten pro Reihe, von unten nach oben
     room_id: Optional[int] = None  # nur beim Anlegen, Regale wechseln den Raum nicht
 
 
@@ -772,7 +799,7 @@ def update_shelf(shelf_id: int, body: ShelfIn, admin=Depends(require_area("lager
     if shelf is None:
         raise HTTPException(404, "Regal nicht gefunden")
     check_levels(body.levels)
-    # Weggefallene Reihen unten, dann überzählige Kisten rechts in jeder Reihe; nur wenn sie leer sind
+    # Weggefallene Reihen oben, dann überzählige Kisten rechts in jeder Reihe; nur wenn sie leer sind
     for box in rows(db, "SELECT id, level, slot FROM boxes WHERE shelf_id = ? AND level > ?", (shelf_id, len(body.levels))):
         box_in_use(db, shelf, box)
         db.execute("DELETE FROM boxes WHERE id = ?", (box["id"],))

@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS walls (
   z2          REAL NOT NULL,
   transparent INTEGER NOT NULL DEFAULT 0 CHECK (transparent IN (0, 1))
 );
--- level: Reihe 1 (oben) bis 8, slot: Platz 1 bis 20 von links. Die Anzahl der Reihen eines Regals
+-- level: Reihe 1 (unten) bis 8, slot: Platz 1 bis 20 von links. Die Anzahl der Reihen eines Regals
 -- ergibt sich aus seinen Kisten; die Kisten einer Reihe teilen sich ihre Breite gleichmäßig.
 CREATE TABLE IF NOT EXISTS boxes (
   id       INTEGER PRIMARY KEY,
@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS items (
   kind        TEXT NOT NULL CHECK (kind IN ('normal', 'consumable')),
   quantity    INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 0),
   min_stock   INTEGER NOT NULL DEFAULT 0 CHECK (min_stock >= 0),
+  assign_only INTEGER NOT NULL DEFAULT 0,  -- 1 = nur über die Verwaltung zuweisbar, nicht ausleihbar
   photo       TEXT,
   box_id      INTEGER REFERENCES boxes(id) ON DELETE SET NULL,
   category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
@@ -171,6 +172,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
     add_column("items", "category_id", "INTEGER REFERENCES categories(id) ON DELETE SET NULL")
     add_column("items", "room_id", "INTEGER REFERENCES rooms(id)")
+    add_column("items", "assign_only", "INTEGER NOT NULL DEFAULT 0")
     add_column("shelves", "room_id", "INTEGER REFERENCES rooms(id) ON DELETE CASCADE")
     add_column("shelves", "width", "REAL NOT NULL DEFAULT 2.0")
     # Bis v0.3 erlaubte boxes nur 3 Reihen und 8 Kisten. CHECK lässt sich in SQLite nicht ändern,

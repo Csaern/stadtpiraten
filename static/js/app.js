@@ -4,6 +4,9 @@ import { viewBestand, viewMerkliste, viewMeine } from './views-user.js';
 import { viewPick } from './pick.js';
 import { viewAdmin } from './admin.js';
 
+// Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
+export const VERSION = '0.4.3';
+
 const root = document.getElementById('app');
 const routes = {
   bestand: { label: 'Bestand', view: viewBestand },
@@ -53,7 +56,7 @@ function showShell() {
   fill(root,
     h('header', { class: 'top' },
       h('a', { class: 'brand', href: '#bestand' }, 'Übersicht'), nav,
-      h('div', { class: 'who' }, h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
+      h('div', { class: 'who' }, h('span', { class: 'version', title: 'Version der App' }, `v${VERSION}`), h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
     main);
 
   drawNav = () => {

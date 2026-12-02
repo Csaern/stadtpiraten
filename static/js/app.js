@@ -5,7 +5,7 @@ import { viewPick } from './pick.js';
 import { viewAdmin } from './admin.js';
 
 // Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
-export const VERSION = '0.4.3';
+export const VERSION = '0.4.4';
 
 const root = document.getElementById('app');
 const routes = {

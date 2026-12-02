@@ -77,45 +77,35 @@ export function viewBestand(main, rest) {
 }
 
 // Filter im Bestand, gelten für Liste und Katalog und bleiben beim Wechsel erhalten.
-// category: null = alle, 0 = ohne Kategorie, sonst category_id
-const filters = { category: null, available: false, consumable: false };
-const filtersActive = () => filters.category != null || filters.available || filters.consumable;
+// category: null = alle, 0 = ohne Kategorie, sonst category_id. „Verfügbar“ ist anfangs gesetzt.
+const filters = { category: null, available: true };
 const categoryOf = (item) => (byId(S.categories, item.category_id) ? item.category_id : 0);
 const matchesFilters = (item) => inBestandRoom(item)
   && (filters.category == null || categoryOf(item) === filters.category)
-  && (!filters.available || availableOf(item) > 0)
-  && (!filters.consumable || item.kind === 'consumable');
+  && (!filters.available || availableOf(item) > 0);
 
-// Kategorien als antippbare Filter (eine zur Zeit), darunter die beiden Schalter. Zur Wahl stehen
-// nur Kategorien, die im gewählten Raum Artikel haben.
+// Kategorie als Auswahl, daneben das Häkchen „Verfügbar“. Zur Wahl stehen nur Kategorien,
+// die im gewählten Raum Artikel haben.
 function filterBar(draw) {
-  const categories = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kategorie' });
-  const toggles = h('div', { class: 'chips toggles', role: 'group', 'aria-label': 'Weitere Filter' });
-  const chip = (pressed, label, onclick) => h('button', { type: 'button', 'aria-pressed': String(pressed), onclick: () => { onclick(); draw(); } }, label);
+  const category = h('select', { class: 'compact', 'aria-label': 'Kategorie', onchange: () => { filters.category = category.value === '' ? null : Number(category.value); draw(); } });
+  const available = h('input', { type: 'checkbox', onchange: () => { filters.available = available.checked; draw(); } });
   const sync = () => {
     const items = S.items.filter(inBestandRoom);
-    const used = [...S.categories.filter((category) => items.some((item) => item.category_id === category.id)),
+    const used = [...S.categories.filter((entry) => items.some((item) => item.category_id === entry.id)),
       ...(items.some((item) => categoryOf(item) === 0) ? [{ id: 0, name: 'Ohne Kategorie' }] : [])];
-    if (filters.category != null && !used.some((category) => category.id === filters.category)) filters.category = null;
-    fill(categories, chip(filters.category == null, 'Alle', () => { filters.category = null; }),
-      used.map((category) => chip(filters.category === category.id, category.name, () => { filters.category = category.id; })));
-    fill(toggles,
-      chip(filters.available, 'Nur verfügbar', () => { filters.available = !filters.available; }),
-      chip(filters.consumable, 'Nur Verbrauchsmaterial', () => { filters.consumable = !filters.consumable; }));
-    // Auf dem Smartphone ist die Reihe seitlich schiebbar: die gewählte Kategorie ins Bild holen
-    const pressed = categories.querySelector('[aria-pressed="true"]');
-    if (pressed && (pressed.offsetLeft < categories.scrollLeft || pressed.offsetLeft + pressed.offsetWidth > categories.scrollLeft + categories.clientWidth)) {
-      categories.scrollLeft = pressed.offsetLeft - 16;
-    }
+    if (filters.category != null && !used.some((entry) => entry.id === filters.category)) filters.category = null;
+    fill(category, h('option', { value: '' }, 'Alle Kategorien'), used.map((entry) => h('option', { value: String(entry.id) }, entry.name)));
+    category.value = filters.category == null ? '' : String(filters.category);
+    available.checked = filters.available;
   };
-  return { elements: [categories, toggles], sync };
+  return { element: h('div', { class: 'bar filter-bar' }, category, h('label', { class: 'check-line' }, available, h('span', {}, 'Verfügbar'))), sync };
 }
 
 // Hinweis, wenn nichts passt, mit dem Weg zurück zu allen Artikeln
 function emptyNote(text, draw, clearSearch) {
-  const reset = () => { filters.category = null; filters.available = false; filters.consumable = false; clearSearch?.(); draw(); };
+  const reset = () => { filters.category = null; filters.available = false; clearSearch?.(); draw(); };
   return h('div', { class: 'empty' }, h('p', {}, text),
-    filtersActive() || clearSearch ? h('button', { class: 'btn ghost compact', type: 'button', onclick: reset }, 'Filter zurücksetzen') : null);
+    h('button', { class: 'btn ghost compact', type: 'button', onclick: reset }, 'Alle Artikel zeigen'));
 }
 
 function drawListe(main) {
@@ -128,9 +118,10 @@ function drawListe(main) {
     // Suche und Filter wirken zusammen
     const items = S.items.filter((item) => matchesFilters(item) && (!query || `${item.name} ${item.sku} ${item.description} ${categoryName(item)} ${roomName(item.room_id)}`.toLowerCase().includes(query)));
     fill(list, items.map((item) => itemRow(item, draw)),
-      items.length ? null : emptyNote(query ? 'Kein Artikel passt zur Suche und zu den Filtern.' : 'Kein Artikel passt zu den Filtern.', draw, query ? () => { search.value = ''; query = ''; } : null));
+      items.length || !S.items.some(inBestandRoom) ? null : emptyNote(query ? 'Kein Artikel passt zur Suche und zu den Filtern.' : 'Kein Artikel passt zu den Filtern.', draw, query ? () => { search.value = ''; query = ''; } : null),
+      S.items.some(inBestandRoom) ? null : h('p', { class: 'empty' }, bestandRoom == null ? 'Im Bestand gibt es noch keine Artikel.' : 'In diesem Raum gibt es noch keine Artikel.'));
   };
-  main.append(h('div', { class: 'bar' }, search), ...bar.elements, list);
+  main.append(h('div', { class: 'bar' }, search), bar.element, list);
   draw();
 }
 
@@ -148,10 +139,10 @@ function drawKatalog(main) {
       ? groups.map((group) => h('section', { class: 'catalog-group' },
         h('h2', {}, group.name, h('span', { class: 'muted' }, ` ${group.items.length}`)),
         h('div', { class: 'cards' }, group.items.map((item) => itemCard(item, draw)))))
-      : filtersActive() ? emptyNote('Kein Artikel passt zu den Filtern.', draw)
+      : S.items.some(inBestandRoom) ? emptyNote('Kein Artikel passt zu den Filtern.', draw)
         : h('p', { class: 'empty' }, bestandRoom == null ? 'Im Bestand gibt es noch keine Artikel.' : 'In diesem Raum gibt es noch keine Artikel.'));
   };
-  main.append(...bar.elements, body);
+  main.append(bar.element, body);
   draw();
 }
 

@@ -176,6 +176,13 @@ export function svg(tag, attrs, ...children) {
 
 // Linien-Icons aus einem Satz: 24er-Raster, 1,5 px Strich, Farbe vom umgebenden Text
 const ICONS = {
+  home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V20h14V9.5', 'M10 20v-6h4v6'],
+  bookmark: ['M6 4h12v17l-6-4-6 4Z'],
+  search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z', 'm20 20-4-4'],
+  user: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M4 21a8 8 0 0 1 16 0'],
+  assign: ['M10 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M2.5 21a7.5 7.5 0 0 1 11-6.6', 'M15 18h7', 'm19 15 3 3-3 3'],
+  sliders: ['M4 6h16', 'M4 12h16', 'M4 18h16', 'M15 4v4', 'M8 10v4', 'M17 16v4'],
+  more: ['M5 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z', 'M12 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z', 'M19 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z'],
   check: ['M4.5 12.5l5 5L19.5 7'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
   minus: ['M5 12h14'],

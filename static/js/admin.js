@@ -1,23 +1,48 @@
 // Verwaltung: Meldungen, Entnommen, Artikel, Räume, Nutzer und Teams. Welche Reiter jemand sieht, bestimmen die Teams.
-import { S, api, reload, attempt, h, fill, svg, toast, byId, can, AREA_LABELS, boxLabel, boxTitle, boxRoomId, shelvesIn, levelsOf, categoryName, lentOf, availableOf, lowStock, locTag, stepper, openDialog, field } from './core.js';
+import { S, api, reload, attempt, h, fill, svg, icon, toast, byId, can, AREA_LABELS, boxLabel, boxTitle, boxRoomId, shelvesIn, levelsOf, categoryName, lentOf, availableOf, lowStock, locTag, stepper, picker, openDialog, field } from './core.js';
 import { shelfFront } from './room2d.js';
 import { bounds, placeProblem, snapMove, freeSpot } from './layout.js';
 import { roomStage } from './stage.js';
 
 const SHELF = { depth: 0.6, minWidth: 0.5, maxWidth: 8 }; // Tiefe wie in room3d.js, Länge je Regal
 const WALL = { thickness: 0.12 }; // wie in room3d.js
-const TABS = { meldungen: ['Meldungen', tabMeldungen], entnommen: ['Entnommen', tabEntnommen], artikel: ['Artikel', tabArtikel], lager: ['Räume', tabLager], nutzer: ['Nutzer', tabNutzer] };
+const AREAS = {
+  meldungen: { label: 'Meldungen', icon: 'bell', view: tabMeldungen, count: () => S.reports.length + lowStock().length },
+  entnommen: { label: 'Entnommen', icon: 'out', view: tabEntnommen },
+  artikel: { label: 'Artikel', icon: 'box', view: tabArtikel },
+  lager: { label: 'Räume', icon: 'rooms', view: tabLager },
+  nutzer: { label: 'Personen und Teams', icon: 'users', view: tabNutzer },
+};
+const NARROW = matchMedia('(max-width: 900px)');
 
 export function viewAdmin(main, rest) {
-  const allowed = Object.keys(TABS).filter(can);
-  const active = allowed.includes(rest) ? rest : allowed[0];
+  // Breit: links die Bereiche, rechts der gewählte. Schmal: erst die Liste der Bereiche, ein Tipp führt hinein
+  // und „Verwaltung“ oben wieder zurück.
+  const allowed = Object.keys(AREAS).filter(can);
+  const chosen = allowed.includes(rest) ? rest : null;
+  const narrow = NARROW.matches;
+  const active = chosen ?? (narrow ? null : allowed[0]);
+  const list = h('div', { class: 'list' });
+  const drawSide = () => fill(list, allowed.map((key) => {
+    const area = AREAS[key];
+    const count = area.count?.() || 0;
+    return h('a', { class: 'row row-link', href: `#verwaltung/${key}`, 'aria-current': key === active ? 'page' : null },
+      icon(area.icon, 20), h('div', { class: 'row-main' }, area.label),
+      count ? h('span', { class: 'badge', 'aria-label': `${count} offen` }, String(count)) : null,
+      h('span', { class: 'row-go', 'aria-hidden': 'true' }, icon('forward', 16)));
+  }));
+  drawSide();
+  const side = h('nav', { class: 'side', 'aria-label': 'Bereiche der Verwaltung' }, h('h1', {}, 'Verwaltung'), list);
   const body = h('div', {});
-  main.append(
-    h('h1', {}, 'Verwaltung'),
-    h('nav', { class: 'tabs', 'aria-label': 'Bereiche der Verwaltung' }, allowed.map((key) =>
-      h('a', { href: `#verwaltung/${key}`, 'aria-current': key === active ? 'page' : null }, TABS[key][0]))),
-    body);
-  return TABS[active][1](body);
+  const again = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  NARROW.addEventListener('change', again);
+  document.addEventListener('lager:state', drawSide);
+  main.append(h('div', { class: 'admin' }, narrow && active ? null : side,
+    active ? h('div', { class: 'admin-main' },
+      narrow ? h('a', { class: 'back', href: '#verwaltung' }, icon('back', 18), 'Verwaltung') : null,
+      h('h1', {}, AREAS[active].label), body) : null));
+  const cleanup = active ? AREAS[active].view(body) : null;
+  return () => { NARROW.removeEventListener('change', again); document.removeEventListener('lager:state', drawSide); cleanup?.(); };
 }
 
 // Raum, der in Lager-Editor und Artikelformular gerade gewählt ist
@@ -26,7 +51,7 @@ function activeRoom() {
   if (!byId(S.rooms, adminRoomId)) adminRoomId = S.rooms[0]?.id ?? null;
   return byId(S.rooms, adminRoomId);
 }
-const roomOptions = () => S.rooms.map((room) => h('option', { value: String(room.id) }, room.name));
+const roomOptions = () => S.rooms.map((room) => ({ value: room.id, label: room.name }));
 
 // Aufklappbarer Abschnitt, merkt sich offen/zu über Neuzeichnen hinweg
 function fold(key, openSet, forceOpen, summary, content) {
@@ -38,16 +63,16 @@ function fold(key, openSet, forceOpen, summary, content) {
 const number = (input, fallback = 0) => (input.value === '' || Number.isNaN(Number(input.value)) ? fallback : Number(input.value));
 
 function boxSelect(value, roomId) {
-  return h('select', { value: value ?? '' },
-    h('option', { value: '' }, 'Keine Kiste'),
-    shelvesIn(roomId).map((shelf) => h('optgroup', { label: `Regal ${shelf.name}` },
-      S.boxes.filter((box) => box.shelf_id === shelf.id).map((box) => h('option', { value: String(box.id) }, boxLabel(box.id))))));
+  return picker({ title: 'Kiste wählen', value: value ?? '', options: [{ value: '', label: 'Keine Kiste' },
+    ...shelvesIn(roomId).flatMap((shelf) => S.boxes.filter((box) => box.shelf_id === shelf.id).map((box) => {
+      const inside = S.items.filter((item) => item.box_id === box.id).length;
+      return { value: box.id, label: boxLabel(box.id), group: `Regal ${shelf.name}`, meta: inside ? `${inside} Artikel` : 'leer' };
+    }))] });
 }
 
 function categorySelect(value) {
-  return h('select', { value: value ?? '' },
-    h('option', { value: '' }, 'Keine Kategorie'),
-    S.categories.map((category) => h('option', { value: String(category.id) }, category.name)));
+  return picker({ title: 'Kategorie wählen', value: value ?? '', options: [{ value: '', label: 'Keine Kategorie' },
+    ...S.categories.map((category) => ({ value: category.id, label: category.name }))] });
 }
 
 // ---------- Entnommen: wer hat was gerade ----------
@@ -56,15 +81,15 @@ function tabEntnommen(body) {
   const filter = { room: '', item: '', user: '' };
   const opened = new Set();
   const out = h('div', {});
-  const roomFilter = h('select', { class: 'compact', 'aria-label': 'Raum', onchange: (event) => { filter.room = event.target.value; draw(); } }, h('option', { value: '' }, 'Alle Räume'), roomOptions());
-  const userFilter = h('select', { class: 'compact', 'aria-label': 'Person', onchange: (event) => { filter.user = event.target.value; draw(); } });
-  const itemFilter = h('input', { class: 'grow', type: 'search', placeholder: 'Objekt suchen', 'aria-label': 'Objekt suchen', oninput: (event) => { filter.item = event.target.value.trim().toLowerCase(); draw(); } });
+  const roomFilter = picker({ compact: true, label: 'Raum', title: 'Raum wählen', onchange: () => { filter.room = roomFilter.value; draw(); }, options: [{ value: '', label: 'Alle Räume' }, ...roomOptions()] });
+  const userFilter = picker({ compact: true, label: 'Person', title: 'Person wählen', onchange: () => { filter.user = userFilter.value; draw(); } });
+  const itemFilter = h('input', { class: 'grow', type: 'search', placeholder: 'Artikel suchen', 'aria-label': 'Artikel suchen', oninput: (event) => { filter.item = event.target.value.trim().toLowerCase(); draw(); } });
 
   const draw = () => {
     // Personen mit Entnahmen; nach einer Zuweisung kann jemand dazukommen
     const people = [...new Map(S.holdings.map((entry) => [entry.user_id, entry.user_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     if (filter.user && !people.some(([id]) => String(id) === filter.user)) filter.user = '';
-    fill(userFilter, h('option', { value: '' }, 'Alle Personen'), people.map(([id, name]) => h('option', { value: String(id) }, name)));
+    userFilter.setOptions([{ value: '', label: 'Alle Personen' }, ...people.map(([id, name]) => ({ value: id, label: name }))]);
     userFilter.value = filter.user;
     const filtered = Boolean(filter.room || filter.item || filter.user);
     const lines = S.holdings.map((entry) => ({ entry, item: byId(S.items, entry.item_id) })).filter(({ entry, item }) => item
@@ -76,7 +101,7 @@ function tabEntnommen(body) {
       ? groups.map(({ room, lines: rows }) => fold(room.id, opened, filtered,
         [room.name, h('span', { class: 'muted' }, `${rows.length} ${rows.length === 1 ? 'Entnahme' : 'Entnahmen'}, ${new Set(rows.map(({ entry }) => entry.user_id)).size} ${new Set(rows.map(({ entry }) => entry.user_id)).size === 1 ? 'Person' : 'Personen'}`)],
         h('div', { class: 'table-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, h('th', {}, 'Objekt'), h('th', {}, 'Person'), h('th', { class: 'num' }, 'Menge'), h('th', {}, 'Kategorie'), h('th', {}, 'Kiste'), h('th', {}, ''))),
+          h('thead', {}, h('tr', {}, h('th', {}, 'Artikel'), h('th', {}, 'Person'), h('th', { class: 'num' }, 'Menge'), h('th', {}, 'Kategorie'), h('th', {}, 'Kiste'), h('th', {}, ''))),
           h('tbody', {}, rows.map(({ entry, item }) => h('tr', {},
             h('td', {}, h('strong', {}, item.name), item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null, item.assign_only ? h('span', { class: 'tag' }, 'Nur Zuweisung') : null),
             h('td', {}, entry.user_name),
@@ -87,7 +112,7 @@ function tabEntnommen(body) {
       : h('p', { class: 'muted' }, filtered ? 'Keine Entnahme passt zum Filter.' : 'Zurzeit hat niemand etwas entnommen.'));
   };
   body.append(h('div', { class: 'bar' }, roomFilter, itemFilter, userFilter,
-    h('button', { class: 'btn compact', type: 'button', onclick: () => openAssign({ after: draw }) }, 'Gegenstand zuweisen')), out);
+    h('button', { class: 'btn compact', type: 'button', onclick: () => openAssign({ after: draw }) }, 'Artikel zuweisen')), out);
   draw();
 }
 
@@ -95,9 +120,10 @@ function tabEntnommen(body) {
 // Das Formular steht im Dialog (Verwaltung) und direkt auf der Seite „Zuweisen“.
 function assignForm({ userId = null, itemId = null, done }) {
   const preset = byId(S.items, itemId);
-  const person = h('select', { value: userId == null ? '' : String(userId) }, h('option', { value: '' }, 'Person wählen'),
-    S.users.map((user) => h('option', { value: String(user.id) }, user.name)));
-  const room = h('select', { value: String(preset?.room_id ?? activeRoom()?.id ?? '') }, roomOptions());
+  // Auswahl über picker(): eigenes Blatt mit großen Zeilen statt des kleinen Aufklappmenüs des Browsers
+  const person = picker({ title: 'Person wählen', placeholder: 'Person wählen', value: userId, options: S.users.map((user) => ({ value: user.id, label: user.name })) });
+  const room = picker({ title: 'Raum wählen', placeholder: 'Raum wählen', value: preset?.room_id ?? activeRoom()?.id, onChange: () => drawItems(),
+    options: S.rooms.map((entry) => ({ value: entry.id, label: entry.name, meta: `${S.items.filter((one) => one.room_id === entry.id).length} Artikel` })) });
   const itemHost = h('div', {});
   const amountHost = h('div', {});
   let item = null;
@@ -110,15 +136,14 @@ function assignForm({ userId = null, itemId = null, done }) {
   };
   const drawItems = (value = null) => {
     const items = S.items.filter((entry) => entry.room_id === Number(room.value));
-    item = h('select', { value: value == null ? '' : String(value), onchange: drawAmount }, h('option', { value: '' }, items.length ? 'Gegenstand wählen' : 'In diesem Raum gibt es keine Artikel'),
-      items.map((entry) => {
+    item = picker({ title: 'Artikel wählen', placeholder: items.length ? 'Artikel wählen' : 'In diesem Raum gibt es keine Artikel', value, onChange: drawAmount, search: items.length > 6,
+      options: items.map((entry) => {
         const free = availableOf(entry);
-        return h('option', { value: String(entry.id), disabled: free < 1 }, `${entry.name}${boxLabel(entry.box_id) ? ` · ${boxLabel(entry.box_id)}` : ''} (${free ? `${free} verfügbar` : 'nicht verfügbar'})`);
-      }));
+        return { value: entry.id, label: entry.name, disabled: free < 1, meta: [boxLabel(entry.box_id), free ? `${free} ${entry.unit} verfügbar` : 'nicht verfügbar'].filter(Boolean).join(' · ') };
+      }) });
     fill(itemHost, field('Gegenstand', item));
     drawAmount();
   };
-  room.onchange = () => drawItems();
   drawItems(preset?.id);
 
   const save = async () => {
@@ -133,7 +158,7 @@ function assignForm({ userId = null, itemId = null, done }) {
   };
   return {
     body: [
-      h('p', { class: 'muted small' }, 'Wird wie eine Entnahme gebucht. Die Person sieht den Gegenstand danach unter „Bei mir“ und kann ihn selbst zurückgeben, auch ohne Freigabe für den Raum.'),
+      h('p', { class: 'muted small' }, 'Wird wie eine Entnahme gebucht. Die Person sieht den Artikel danach unter „Bei mir“ und kann ihn selbst zurückgeben, auch ohne Freigabe für den Raum.'),
       field('Person', person),
       h('div', { class: 'cols' }, field('Raum', room), itemHost),
       amountHost,
@@ -145,7 +170,7 @@ function assignForm({ userId = null, itemId = null, done }) {
 function openAssign({ after, userId = null, itemId = null }) {
   const form = assignForm({ userId, itemId, done: () => { dialog.close(); after?.(); } });
   const dialog = openDialog({
-    title: 'Gegenstand zuweisen',
+    title: 'Artikel zuweisen',
     body: form.body,
     actions: [h('button', { class: 'btn', type: 'button', onclick: form.save }, 'Zuweisen')],
   });
@@ -231,13 +256,13 @@ function openItemForm(item, after, roomId = item?.room_id ?? activeRoom()?.id) {
   const description = h('textarea', { value: item?.description ?? '', maxLength: 1000 });
   const sku = h('input', { type: 'text', value: item?.sku ?? '', maxLength: 60 });
   const unit = h('input', { type: 'text', value: item?.unit ?? 'Stück', maxLength: 30 });
-  const kind = h('select', { value: item?.kind ?? 'normal' }, h('option', { value: 'normal' }, 'Normaler Gegenstand (wird zurückgegeben)'), h('option', { value: 'consumable' }, 'Verbrauchsgegenstand (wird aufgebraucht)'));
+  const kind = picker({ title: 'Typ wählen', value: item?.kind ?? 'normal', options: [{ value: 'normal', label: 'Leihartikel', meta: 'wird zurückgegeben' }, { value: 'consumable', label: 'Verbrauchsmaterial', meta: 'wird aufgebraucht' }] });
   const quantity = h('input', { type: 'number', min: 0, step: 1, value: item?.quantity ?? 1 });
   const minStock = h('input', { type: 'number', min: 0, step: 1, value: item?.min_stock ?? 0 });
   const minField = field('Mindestbestand (Warnung, wenn unterschritten)', minStock);
   const assignOnly = h('input', { type: 'checkbox', checked: Boolean(item?.assign_only) });
   // Die Kistenauswahl zeigt nur Kisten des gewählten Raums
-  const room = h('select', { value: String(roomId) }, roomOptions());
+  const room = picker({ title: 'Raum wählen', value: roomId, options: roomOptions() });
   const boxHost = h('div', {});
   let box = null;
   // Raumansicht unten: zeigt den gewählten Raum, die gewählte Kiste ist markiert, Antippen wählt eine Kiste
@@ -389,7 +414,7 @@ function tabLager(body) {
 
   function drawBar() {
     const room = activeRoom();
-    const select = h('select', { class: 'compact', 'aria-label': 'Raum wählen', value: String(room?.id ?? ''), onchange: () => switchRoom(Number(select.value)) }, roomOptions());
+    const select = picker({ compact: true, label: 'Raum', title: 'Raum wählen', value: room?.id ?? '', onchange: () => switchRoom(Number(select.value)), options: roomOptions() });
     fill(bar,
       select,
       room ? h('span', { class: 'muted small' }, `${room.width} × ${room.depth} m`) : null,
@@ -753,8 +778,8 @@ function openBoxContent(boxId, after) {
   const draw = () => {
     const inside = S.items.filter((item) => item.box_id === boxId);
     const others = S.items.filter((item) => item.box_id !== boxId && item.room_id === boxRoomId(boxId));
-    const select = h('select', {}, h('option', { value: '' }, 'Artikel wählen'),
-      others.map((item) => h('option', { value: String(item.id) }, item.name + (item.box_id ? ` (liegt in ${boxLabel(item.box_id)})` : ' (ohne Kiste)'))));
+    const select = picker({ title: 'Artikel wählen', placeholder: 'Artikel wählen',
+      options: others.map((item) => ({ value: item.id, label: item.name, meta: item.box_id ? `liegt in ${boxLabel(item.box_id)}` : 'ohne Kiste' })) });
     fill(content,
       inside.length
         ? h('div', { class: 'list' }, inside.map((item) => h('div', { class: 'row' },
@@ -803,9 +828,9 @@ function tabNutzer(body) {
       : h('tr', {}, h('td', { colSpan: 6, class: 'muted' }, 'Noch keine Teams angelegt.')));
   };
   body.append(
-    h('div', { class: 'bar' }, h('h2', { class: 'grow' }, 'Nutzer'), h('button', { class: 'btn compact', type: 'button', onclick: () => openUserForm(null, draw) }, 'Nutzer anlegen')),
+    h('div', { class: 'bar' }, h('h2', { class: 'grow' }, 'Personen'), h('button', { class: 'btn compact', type: 'button', onclick: () => openUserForm(null, draw) }, 'Person anlegen')),
     h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Benutzername'), h('th', {}, 'Teams'), h('th', { class: 'num' }, 'Entnommene Gegenstände'), h('th', {}, ''))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Benutzername'), h('th', {}, 'Teams'), h('th', { class: 'num' }, 'Entnommen'), h('th', {}, ''))),
       users)),
     h('div', { class: 'bar', style: 'margin-top:2.5rem' }, h('h2', { class: 'grow' }, 'Teams'), h('button', { class: 'btn compact', type: 'button', onclick: () => openTeamForm(null, draw) }, 'Team anlegen')),
     h('p', { class: 'muted small' }, 'Wer in mehreren Teams ist, bekommt alle Rechte zusammen. Ohne Team sieht eine Person keinen Bestand und keine Verwaltung.'),
@@ -824,7 +849,7 @@ function openUserForm(user, after) {
     const payload = { name: name.value, username: username.value, password: password.value, team_ids: teams.get() };
     if (!(await attempt(() => api(user ? `/api/users/${user.id}` : '/api/users', { method: user ? 'PUT' : 'POST', body: payload })))) return;
     dialog.close();
-    toast(user ? 'Nutzer gespeichert' : 'Nutzer angelegt');
+    toast(user ? 'Person gespeichert' : 'Person angelegt');
     await reload();
     after();
   };
@@ -832,12 +857,12 @@ function openUserForm(user, after) {
     if (!confirm(`${user.name} löschen?`)) return;
     if (!(await attempt(() => api(`/api/users/${user.id}`, { method: 'DELETE' })))) return;
     dialog.close();
-    toast('Nutzer gelöscht');
+    toast('Person gelöscht');
     await reload();
     after();
   };
   const dialog = openDialog({
-    title: user ? 'Nutzer bearbeiten' : 'Nutzer anlegen',
+    title: user ? 'Person bearbeiten' : 'Person anlegen',
     body: [field('Name', name), field('Benutzername', username),
       field(user ? 'Neues Passwort (leer lassen, um es zu behalten)' : 'Passwort (mindestens 4 Zeichen)', password),
       h('p', { class: 'field-label' }, 'Teams'),
@@ -915,7 +940,7 @@ function tabMeldungen(body) {
   const draw = () => {
     const low = lowStock();
     fill(host,
-      h('h3', { style: 'margin-top:0' }, 'Defekt gemeldet'),
+      h('h2', { class: 'section' }, 'Schadensmeldungen'),
       S.reports.length ? h('div', { class: 'list' }, S.reports.map((report) => {
         const item = byId(S.items, report.item_id);
         // Liegt der gemeldete Gegenstand noch beim Melder oder schon wieder im Lager?
@@ -933,12 +958,12 @@ function tabMeldungen(body) {
             h('button', { class: 'btn ghost compact', type: 'button', onclick: () => resolve(report, 'dismiss') }, 'Verwerfen'),
             h('button', { class: 'btn compact', type: 'button', onclick: () => resolve(report, 'remove') }, 'Aus Bestand entfernen')));
       })) : h('p', { class: 'muted' }, 'Keine offenen Schadensmeldungen.'),
-      h('h3', {}, 'Mindestbestand unterschritten'),
+      h('h2', { class: 'section' }, 'Mindestbestand unterschritten'),
       low.length ? h('div', { class: 'list' }, low.map((item) => h('div', { class: 'row' },
         h('div', { class: 'row-main' },
           h('div', { class: 'title' }, item.name),
           h('div', { class: 'row-meta' }, locTag(item), h('span', { class: 'alert' }, `${item.quantity} von mindestens ${item.min_stock} ${item.unit}`))),
-        h('div', { class: 'row-side' }, h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openItemForm(item, draw) }, 'Bestand anpassen'))))) : h('p', { class: 'muted' }, 'Alle Verbrauchsgegenstände sind ausreichend vorrätig.'));
+        h('div', { class: 'row-side' }, h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openItemForm(item, draw) }, 'Bestand anpassen'))))) : h('p', { class: 'muted' }, 'Der Vorrat an Verbrauchsmaterial reicht überall.'));
   };
   body.append(host);
   draw();

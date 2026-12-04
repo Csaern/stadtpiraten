@@ -377,7 +377,7 @@ class AssignIn(BaseModel):
 def get_user(db, user_id: int):
     user = db.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone()
     if user is None:
-        raise HTTPException(404, "Nutzer nicht gefunden")
+        raise HTTPException(404, "Person nicht gefunden")
     return user
 
 
@@ -922,7 +922,7 @@ def ensure_user_admin(db):
         "WHERE a.area = 'nutzer'"
     ).fetchone()[0]
     if not left:
-        raise HTTPException(409, "Mindestens eine Person muss in einem Team mit dem Recht „Nutzer und Teams“ bleiben")
+        raise HTTPException(409, "Mindestens eine Person muss in einem Team mit dem Recht „Personen und Teams“ bleiben")
 
 
 def existing_ids(db, table, ids):
@@ -982,7 +982,7 @@ def delete_user(user_id: int, admin=Depends(require_area("nutzer")), db=Depends(
         (user_id,),
     ).fetchone()[0]
     if held:
-        raise HTTPException(409, f"Dieser Nutzer hat noch {held} Gegenstände. Bitte zuerst zurückgeben lassen.")
+        raise HTTPException(409, f"Diese Person hat noch {held} Artikel. Bitte zuerst zurückgeben lassen.")
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     ensure_user_admin(db)
     db.commit()

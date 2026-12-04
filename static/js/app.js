@@ -6,14 +6,14 @@ import { viewAdmin, viewAssign } from './admin.js';
 import { viewStart } from './start.js';
 
 // Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
-export const VERSION = '0.4.7';
+export const VERSION = '0.6.1';
 
 const root = document.getElementById('app');
 const routes = {
   start: { label: 'Start', icon: 'home', view: viewStart },
   bestand: { label: 'Bestand', icon: 'box', view: viewBestand },
   merkliste: { label: 'Merkliste', icon: 'bookmark', view: viewMerkliste, count: () => S.wishlist.length },
-  raussuchen: { label: 'Raussuchen', icon: 'search', view: viewPick },
+  raussuchen: { label: 'Entnehmen', icon: 'out', view: viewPick },
   meine: { label: 'Bei mir', icon: 'user', view: viewMeine, count: () => myHoldings().length },
   zuweisen: { label: 'Zuweisen', icon: 'assign', view: viewAssign, allowed: () => can('entnommen') },
   verwaltung: { label: 'Verwaltung', icon: 'sliders', view: viewAdmin, allowed: canManage, wide: true, count: () => (can('meldungen') ? S.reports.length + lowStock().length : 0) },
@@ -64,7 +64,7 @@ function showShell() {
   const logout = async () => { await attempt(() => api('/api/logout', { method: 'POST' })); location.hash = ''; showLogin(); };
   fill(root,
     h('header', { class: 'top' },
-      h('a', { class: 'brand', href: '#start' }, 'Übersicht'), nav,
+      h('a', { class: 'brand', href: '#start' }, 'Lager'), nav,
       h('div', { class: 'who' }, h('span', { class: 'version', title: 'Version der App' }, `v${VERSION}`), h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
     main);
 

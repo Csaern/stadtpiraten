@@ -369,10 +369,22 @@ export function createRoom3D(container, { onBoxClick, onFocusChange, roomId } = 
   const raycaster = new THREE.Raycaster();
   const canvas = renderer.domElement;
   canvas.addEventListener('pointerdown', (event) => { down = { x: event.clientX, y: event.clientY }; });
+  // Ausgewertet wird erst beim „click“, nicht schon beim Loslassen: Nach einem Fingertipp schickt der Browser den Klick
+  // hinterher. Öffnet sich die Kiste schon beim Loslassen, trifft dieser Klick die Abdunklung des Blatts und schließt es sofort.
+  let tap = null;
   canvas.addEventListener('pointerup', (event) => {
-    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
+    // Finger wackeln beim Tippen mehr als die Maus
+    const slop = event.pointerType === 'mouse' ? 6 : 12;
+    tap = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) <= slop ? { x: event.clientX, y: event.clientY } : null;
+    down = null;
+  });
+  canvas.addEventListener('pointercancel', () => { down = null; tap = null; });
+  canvas.addEventListener('click', () => {
+    if (!tap) return;
+    const at = tap;
+    tap = null;
     const rect = canvas.getBoundingClientRect();
-    pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    pointer.set(((at.x - rect.left) / rect.width) * 2 - 1, -((at.y - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
     // Kisten in halbtransparenten Regalen lassen den Tipp durch, außer sie sind markiert
     const pickable = boxMeshes.filter((mesh) => !mesh.userData.entry.ghost || marks.has(mesh.userData.boxId));

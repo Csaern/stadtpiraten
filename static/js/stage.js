@@ -1,5 +1,5 @@
 // Raumansicht mit Raumauswahl und Umschalter 3D/2D, gemeinsam genutzt beim Raussuchen und bei der Rückgabe.
-import { S, h, fill, toast, byId, boxRoomId, roomAllowed } from './core.js';
+import { S, h, fill, toast, picker, byId, boxRoomId, roomAllowed } from './core.js';
 import { createRoom2D } from './room2d.js';
 
 const savedMode = () => { try { return localStorage.getItem('lager.ansicht') || '3d'; } catch { return '3d'; } };
@@ -18,7 +18,7 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
   const back = h('button', { class: 'btn ghost compact stage-back', type: 'button', hidden: true, onclick: () => room?.showRoom?.() }, 'Ganzer Raum');
   const setFocused = (state) => { back.hidden = !state; hint.textContent = state ? 'Kiste antippen, um sie zu öffnen' : 'Regal antippen zoomt heran, Ziehen dreht'; };
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Ansicht' });
-  const roomSelect = h('select', { class: 'compact', 'aria-label': 'Raum', onchange: () => setRoom(Number(roomSelect.value)) });
+  const roomSelect = picker({ compact: true, label: 'Raum', title: 'Raum wählen', onchange: () => setRoom(Number(roomSelect.value)) });
   const switcher = h('div', { class: 'stage-tools' }, roomSelect, seg);
   const modeButton = (value, label) => h('button', { type: 'button', 'aria-pressed': String(mode === value), onclick: () => { ready = setMode(value); } }, label);
   const markedIn = (id) => [...marks].filter((boxId) => boxRoomId(boxId) === id).length;
@@ -28,9 +28,9 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
   const choices = () => S.rooms.filter((entry) => entry.id === roomId || roomAllowed(entry.id) || markedIn(entry.id));
   function drawRooms() {
     roomSelect.hidden = fixedRoom || choices().length < 2;
-    fill(roomSelect, choices().map((entry) => {
+    roomSelect.setOptions(choices().map((entry) => {
       const count = markedIn(entry.id);
-      return h('option', { value: String(entry.id) }, entry.name + (count ? ` (${count} markiert)` : ''));
+      return { value: entry.id, label: entry.name + (count ? ` (${count} markiert)` : '') };
     }));
     roomSelect.value = String(roomId);
   }

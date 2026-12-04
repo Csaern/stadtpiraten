@@ -71,30 +71,43 @@ a { color: inherit; }
 }
 .brand { font-weight: 700; font-size: 1.125rem; text-decoration: none; }
 .top .who { margin-left: auto; display: flex; align-items: center; gap: 0.75rem; font-size: 0.9375rem; color: var(--muted); }
-.nav { display: flex; gap: 0.25rem; }
-.nav a {
-  position: relative; text-decoration: none; padding: 0.5rem 0.75rem; border-radius: var(--radius);
-  color: var(--muted); white-space: nowrap; transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
+/* Navigation: Icons, der Name steht als Tooltip am Link. Was nicht passt, liegt hinter „Mehr“. */
+.nav { display: flex; gap: 0.25rem; flex: 1; min-width: 0; }
+.nav > a, .nav-more > button {
+  position: relative; display: grid; place-items: center; flex: none; width: 3rem; height: 2.75rem; padding: 0;
+  border: 0; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; text-decoration: none;
+  transition: color 0.14s var(--ease), background-color 0.14s var(--ease);
 }
-.nav a[aria-current="page"] { color: var(--ink); background: var(--bg); }
+.nav > a[aria-current="page"], .nav-more > button.current { color: var(--ink); background: var(--bg); }
 .nav .count {
-  display: inline-block; min-width: 1.25rem; margin-left: 0.5rem; padding: 0 0.25rem; border-radius: 0.625rem;
+  display: inline-block; min-width: 1.25rem; padding: 0 0.25rem; border-radius: 0.625rem;
   background: var(--ink); color: var(--surface); font-size: 0.75rem; font-weight: 700; text-align: center; line-height: 1.25rem;
-  font-variant-numeric: tabular-nums; vertical-align: 0.0625rem;
+  font-variant-numeric: tabular-nums;
 }
+.nav > a .count { position: absolute; top: 0; right: 0; min-width: 1.125rem; line-height: 1.125rem; font-size: 0.6875rem; }
+.nav-more { position: relative; display: flex; }
+.nav-menu {
+  position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 6; min-width: 13rem; padding: 0.25rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+.nav-menu a { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; border-radius: var(--radius); color: var(--ink); text-decoration: none; white-space: nowrap; }
+.nav-menu a[aria-current="page"] { background: var(--bg); font-weight: 700; }
+.nav-menu a .count { margin-left: auto; }
 main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
 main.wide { max-width: 72rem; }
 
 @media (max-width: 760px) {
   .nav {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; gap: 0;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; gap: 0; justify-content: space-around;
     background: var(--surface); border-top: 1px solid var(--line);
     padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
-    overflow-x: auto; scrollbar-width: none;
   }
-  .nav a { flex: 1 0 auto; text-align: center; padding: 0.75rem 0.25rem; font-size: 0.875rem; border-radius: 0; }
-  .nav a[aria-current="page"] { background: none; box-shadow: inset 0 2px 0 var(--ink); }
-  .nav .count { margin-left: 0.25rem; }
+  .nav > a, .nav-more > button { flex: 1 1 0; width: auto; max-width: 5rem; height: 3.25rem; border-radius: 0; }
+  .nav-more { flex: 1 1 0; max-width: 5rem; }
+  .nav-more > button { flex: 1; max-width: none; }
+  .nav > a[aria-current="page"], .nav-more > button.current { background: none; box-shadow: inset 0 2px 0 var(--ink); }
+  .nav > a .count { top: 0.25rem; right: calc(50% - 1.5rem); }
+  .nav-menu { top: auto; bottom: calc(100% + 0.5rem); right: 0.25rem; }
   main { padding: 1.5rem 1rem calc(6rem + env(safe-area-inset-bottom, 0px)); }
   .who .name { display: none; }
 }
@@ -182,10 +195,15 @@ main.wide .bar > .grow > input, dialog .bar > .grow > input { min-height: 2.5rem
 .room-name { color: var(--muted); }
 .version { font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 /* Startseite */
-.start-section { margin-top: 2rem; }
-.start-section > .bar { margin-bottom: 0.5rem; }
-.start-more { margin: 0.5rem 0 0; }
-.start-count { font-variant-numeric: tabular-nums; }
+.start-actions { display: grid; gap: 0.5rem; margin-bottom: 1.5rem; }
+/* Eingeklappte Abschnitte der Startseite: Liste im Abschnitt, darunter Verweis */
+.start-fold > summary { min-height: 3.25rem; }
+details.fold > .list .row { padding-inline: 1rem; }
+details.fold > .list > .row:last-child { border-bottom: 0; }
+.fold-foot { padding: 0.75rem 1rem; border-top: 1px solid var(--line); font-size: 0.9375rem; }
+.row-link { text-decoration: none; color: inherit; }
+.row-go { flex: none; font-size: 1.5rem; line-height: 1; color: var(--muted); }
+.row-link:focus-visible { outline-offset: -2px; }
 .stage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 select.compact { width: auto; min-height: 2.5rem; padding: 0.25rem 0.75rem; }
 .plan .wall { stroke: var(--room-wall); stroke-linecap: square; pointer-events: none; }
@@ -336,7 +354,8 @@ html[data-busy] :is(.btn, .check, .stepper button):not(.toast .btn) { opacity: 0
 /* ---------- Zustände ---------- */
 /* Hover nur mit Maus, damit auf dem Smartphone nichts hängen bleibt. Grün bleibt den markierten Kisten vorbehalten. */
 @media (hover: hover) {
-  .nav a:hover, .tabs a:hover, .link:hover, .close:hover { color: var(--ink); }
+  .nav > a:hover, .nav-more > button:hover, .tabs a:hover, .link:hover, .close:hover { color: var(--ink); }
+  .nav-menu a:hover, .row-link:hover { background: var(--hover); }
   .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }
   .btn.ghost:hover:not(:disabled), .btn.danger:hover:not(:disabled) { background: var(--hover); }
   .btn.ghost.stage-back:hover:not(:disabled) { background: var(--bg); }

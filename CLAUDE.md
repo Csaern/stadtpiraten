@@ -27,8 +27,8 @@ app/main.py    alle API-Routen, liefert auch static/ aus
 app/db.py      Schema, Verbindung, get_db()
 app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), require_area()
 app/seed.py    Beispieldaten
-static/js/app.js         Anmeldung, Navigation, Routing über location.hash, VERSION
-static/js/start.js       Startseite (Bei mir, Merkliste in Kurzform, Zahlen für die Verwaltung)
+static/js/app.js         Anmeldung, Navigation mit Icons und „Mehr“, Routing über location.hash, VERSION
+static/js/start.js       Startseite (Raussuchen, Zuweisen, eingeklappt Bei mir, Merkliste und Wegweiser in die Verwaltung)
 static/js/core.js        Zustand S, api(), reload(), attempt() mit „Erneut versuchen“, Ladeanzeige und Sperre, Offline-Hinweis, h()/fill()/svg(), Dialog, Mengenwähler
 static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
 static/js/pick.js        Gegenstände raussuchen (Entnahme)
@@ -36,7 +36,7 @@ static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
 static/js/room3d.js      3D-Raum mit Wänden (Three.js, OrbitControls), Kamerafahrt zum Regal, Kistennummern, halbtransparente Regale
 static/js/room2d.js      2D-Regalfronten
 static/js/layout.js       Geometrie für den Grundriss: Regal im Raum, Überlappung, Einrasten, freier Platz
-static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), Artikel je Raum und Kategorien, Räume (Regale, Wände), Nutzer und Teams
+static/js/admin.js       Seite „Zuweisen“; Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), Artikel je Raum und Kategorien, Räume (Regale, Wände), Nutzer und Teams
 ```
 
 ## Datenmodell
@@ -59,7 +59,9 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 
 - **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
 
-- **Start** (`#start`, `viewStart()` in `start.js`): erste Seite nach der Anmeldung, erster Punkt der Navigation und Ziel des Markenlinks oben links; unbekannte Adressen landen hier. Zeigt den Knopf „Gegenstände raussuchen“, was man gerade hat (mit Kistennummer) und die ersten fünf Einträge der Merkliste, jeweils mit einem Satz und Verweis auf den Bestand, wenn nichts da ist. Mit dem Bereich „meldungen“ zusätzlich die Zahl offener Schadensmeldungen und unterschrittener Mindestbestände mit Verweis in die Verwaltung. Nur Anzeige, keine eigenen Buchungen.
+- **Start** (`#start`, `viewStart()` in `start.js`): erste Seite nach der Anmeldung, erster Punkt der Navigation und Ziel des Markenlinks oben links; unbekannte Adressen landen hier. Oben der Knopf „Gegenstände raussuchen“ und, mit dem Bereich „entnommen“, „Gegenstand zuweisen“ (führt nach `#zuweisen`). Darunter drei eingeklappte Abschnitte mit der Zahl der Einträge in Klammern: „Bei mir“ (mit Kistennummer und Verweis zur Rückgabe), „Merkliste“ (die ersten fünf Einträge) und, für alle mit einem Verwaltungsbereich, „Verwaltung“ als Wegweiser: je freigegebenem Bereich eine Zeile, die dorthin führt (Meldungen mit offenen Schadensmeldungen und Mindestbeständen, Entnommen, Artikel, Räume, Nutzer). Die Zahl an „Verwaltung“ ist die Summe aus offenen Schadensmeldungen und unterschrittenen Mindestbeständen und erscheint nur mit dem Bereich „meldungen“. Aufgeklappte Abschnitte bleiben offen, bis die Seite neu geladen wird. Nur Anzeige, keine eigenen Buchungen.
+- **Navigation:** Die Hauptnavigation zeigt Icons (`icon` je Route in `app.js`, Pfade in `ICONS` in `core.js`); der Name steht als Tooltip und `aria-label` am Link, Zähler als kleine Marke am Icon. Passen nicht alle Punkte in die Leiste (52 px je Punkt, `SLOT`), liegen die letzten hinter dem Knopf „Mehr“ (⋯) in einem Menü mit Icon und Namen; Escape oder ein Klick daneben schließt es. Welche Punkte jemand sieht, bestimmt `allowed` an der Route.
+- **Zuweisen als Menüpunkt** (`#zuweisen`, `viewAssign()` in `admin.js`, nur mit dem Bereich „entnommen“): zeigt das Formular zum Zuweisen (Person, Raum, Gegenstand, Menge) direkt auf der Seite; nach dem Buchen ist es wieder leer. Dasselbe Formular (`assignForm()`) steckt im Dialog „Gegenstand zuweisen“ der Verwaltung. Wer was hat und Zurücknehmen bleiben unter „Verwaltung“ → „Entnommen“.
 - **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie. Über beiden stehen dieselben Filter (`filters` und `filterBar()` in `views-user.js`): eine Auswahl „Alle Kategorien“ bzw. eine Kategorie (nur Kategorien mit Artikeln im gewählten Raum, dazu „Ohne Kategorie“) und das Häkchen „Verfügbar“ (`availableOf(item) > 0`), das nach dem Laden der Seite gesetzt ist. Filter, Raumauswahl und Suche wirken zusammen; die Filter bleiben beim Wechsel zwischen Liste und Katalog erhalten, bis die Seite neu geladen wird. Passt nichts, hebt „Alle Artikel zeigen“ Kategorie, Häkchen und Suche auf. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
 - **Rückmeldung:** Solange eine Anfrage läuft, setzt `api()` in `core.js` `data-busy` am `<html>`: oben läuft der Balken `#progress` (150 ms verzögert), und Klicks auf Schaltflächen sowie das Absenden von Formularen werden abgefangen, damit nichts doppelt gebucht wird. Der Fokus bleibt dabei stehen; Links und Eingabefelder sind nicht gesperrt. Beim ersten Laden steht „Lager wird geladen“.
 - **Schwaches Netz:** Anfragen brechen nach 15 s ab (Uploads 60 s). Scheitert eine Anfrage an der Verbindung (`error.network`), fragt `attempt()` mit einem bleibenden Hinweis „Erneut versuchen“ / „Abbrechen“ und wartet; der Aufrufer läuft erst danach weiter, offene Dialoge und Eingaben bleiben stehen. Jede schreibende Anfrage trägt `X-Request-Id` (Versuch, laufende Nummer, Prüfsumme des Inhalts). Die Middleware `no_double_booking` in `main.py` merkt sich erfolgreiche Antworten je Sitzung und Kennung (im Speicher, 500 Einträge) und liefert sie bei einer Wiederholung zurück, statt erneut zu buchen. `#offline` zeigt einen Hinweis, solange das Gerät offline ist oder der Server zuletzt nicht erreichbar war. Kein Service Worker, kein Manifest.
@@ -82,6 +84,7 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 ## Arbeitsweise
 
 - Nie direkt auf `main` arbeiten. Für jede Änderung zuerst einen Feature-Branch von `main` anlegen (`STP-<Nummer>-<Kurzname>`, z. B. `STP-01-Design`), dann über einen Pull Request zurück nach `main`.
+- Claude committet, mergt und pusht nicht von sich aus, sondern nur auf ausdrückliche Anweisung. Änderungen bleiben bis dahin auf dem Feature-Branch im Arbeitsverzeichnis liegen.
 - Das Repository liegt auf GitHub (`csaern/stadtpiraten`), der Projektordner heißt `stadtpiraten`.
 
 ## Konventionen
@@ -92,8 +95,7 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - Schreibende Routen rufen `db.commit()` ausdrücklich auf.
 - Design minimalistisch: Farben nur über CSS-Variablen in `app.css` (hell und dunkel). Grün (`--mark`) steht ausschließlich für markierte Kisten im Raum.
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
-- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.6); sie wird oben rechts neben dem Namen angezeigt.
-- Die untere Navigation auf dem Smartphone lässt sich seitlich schieben, wenn nicht alle Punkte passen; der aktive Punkt wird ins Bild geholt.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.7); sie wird oben rechts neben dem Namen angezeigt.
 - Schreibende Aufrufe im Frontend immer über `attempt(() => api(...))`, sonst fehlen Rückfrage und Schutz vor doppelter Buchung.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.

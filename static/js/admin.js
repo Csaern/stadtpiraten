@@ -91,8 +91,9 @@ function tabEntnommen(body) {
   draw();
 }
 
-// Zuweisen: die Verwaltung bucht einen Gegenstand auf eine Person, als hätte sie ihn selbst entnommen
-function openAssign({ after, userId = null, itemId = null }) {
+// Zuweisen: die Verwaltung bucht einen Gegenstand auf eine Person, als hätte sie ihn selbst entnommen.
+// Das Formular steht im Dialog (Verwaltung) und direkt auf der Seite „Zuweisen“.
+function assignForm({ userId = null, itemId = null, done }) {
   const preset = byId(S.items, itemId);
   const person = h('select', { value: userId == null ? '' : String(userId) }, h('option', { value: '' }, 'Person wählen'),
     S.users.map((user) => h('option', { value: String(user.id) }, user.name)));
@@ -126,21 +127,40 @@ function openAssign({ after, userId = null, itemId = null }) {
     const chosen = byId(S.items, Number(item.value));
     const who = byId(S.users, Number(person.value));
     if (!(await attempt(() => api('/api/assign', { method: 'POST', body: { item_id: chosen.id, user_id: who.id, quantity: amount.get() } })))) return;
-    dialog.close();
     toast(`${amount.get()} × „${chosen.name}“ an ${who.name} zugewiesen`);
     await reload();
-    after?.();
+    done?.();
   };
-  const dialog = openDialog({
-    title: 'Gegenstand zuweisen',
+  return {
     body: [
       h('p', { class: 'muted small' }, 'Wird wie eine Entnahme gebucht. Die Person sieht den Gegenstand danach unter „Bei mir“ und kann ihn selbst zurückgeben, auch ohne Freigabe für den Raum.'),
       field('Person', person),
       h('div', { class: 'cols' }, field('Raum', room), itemHost),
       amountHost,
     ],
-    actions: [h('button', { class: 'btn', type: 'button', onclick: save }, 'Zuweisen')],
+    save,
+  };
+}
+
+function openAssign({ after, userId = null, itemId = null }) {
+  const form = assignForm({ userId, itemId, done: () => { dialog.close(); after?.(); } });
+  const dialog = openDialog({
+    title: 'Gegenstand zuweisen',
+    body: form.body,
+    actions: [h('button', { class: 'btn', type: 'button', onclick: form.save }, 'Zuweisen')],
   });
+}
+
+// Eigene Seite „Zuweisen“ (Bereich „entnommen“): das Formular direkt, nach dem Buchen wieder leer
+export function viewAssign(main) {
+  const host = h('div', { class: 'panel' });
+  const draw = () => {
+    const form = assignForm({ done: draw });
+    fill(host, form.body, h('button', { class: 'btn block', type: 'button', onclick: form.save }, 'Zuweisen'));
+  };
+  draw();
+  main.append(h('h1', {}, 'Zuweisen'), host,
+    h('p', { class: 'muted small', style: 'margin-top:1rem' }, 'Wer gerade was hat und Zurücknehmen: ', h('a', { class: 'link', href: '#verwaltung/entnommen' }, 'Entnommen öffnen')));
 }
 
 // Zurücknehmen: wie eine Rückgabe der Person. Bei Verbrauchsmaterial gilt der Rest als verbraucht.

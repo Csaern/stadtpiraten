@@ -27,14 +27,16 @@ app/main.py    alle API-Routen, liefert auch static/ aus
 app/db.py      Schema, Verbindung, get_db()
 app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), require_area()
 app/seed.py    Beispieldaten
-static/js/app.js         Anmeldung, Navigation, Routing über location.hash, VERSION
-static/js/core.js        Zustand S, api(), reload(), h()/fill()/svg(), Dialog, Mengenwähler
+static/js/app.js         Anmeldung, Navigation mit Icons und „Mehr“, Routing über location.hash, VERSION
+static/js/start.js       Startseite (Raussuchen, Zuweisen, eingeklappt Bei mir, Merkliste und Wegweiser in die Verwaltung)
+static/js/core.js        Zustand S, api(), reload(), attempt() mit „Erneut versuchen“, Ladeanzeige und Sperre, Offline-Hinweis, h()/fill()/svg(), Dialog, Mengenwähler
 static/js/views-user.js  Bestand (Liste/Katalog), Merkliste, Bei mir (Rückgabe)
 static/js/pick.js        Gegenstände raussuchen (Entnahme)
 static/js/stage.js       Raumansicht mit Raumauswahl und Umschalter 3D/2D
-static/js/room3d.js      3D-Raum mit Wänden (Three.js, OrbitControls)
+static/js/room3d.js      3D-Raum mit Wänden (Three.js, OrbitControls), Kamerafahrt zum Regal, Kistennummern, halbtransparente Regale
 static/js/room2d.js      2D-Regalfronten
-static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), Artikel je Raum und Kategorien, Räume (Regale, Wände), Nutzer und Teams
+static/js/layout.js       Geometrie für den Grundriss: Regal im Raum, Überlappung, Einrasten, freier Platz
+static/js/admin.js       Seite „Zuweisen“; Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), Artikel je Raum und Kategorien, Räume (Regale, Wände), Nutzer und Teams
 ```
 
 ## Datenmodell
@@ -57,7 +59,12 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 
 - **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
 
-- **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie und Filter. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
+- **Start** (`#start`, `viewStart()` in `start.js`): erste Seite nach der Anmeldung, erster Punkt der Navigation und Ziel des Markenlinks oben links; unbekannte Adressen landen hier. Oben der Knopf „Gegenstände raussuchen“ und, mit dem Bereich „entnommen“, „Gegenstand zuweisen“ (führt nach `#zuweisen`). Darunter drei eingeklappte Abschnitte mit der Zahl der Einträge in Klammern: „Bei mir“ (mit Kistennummer und Verweis zur Rückgabe), „Merkliste“ (die ersten fünf Einträge) und, für alle mit einem Verwaltungsbereich, „Verwaltung“ als Wegweiser: je freigegebenem Bereich eine Zeile, die dorthin führt (Meldungen mit offenen Schadensmeldungen und Mindestbeständen, Entnommen, Artikel, Räume, Nutzer). Die Zahl an „Verwaltung“ ist die Summe aus offenen Schadensmeldungen und unterschrittenen Mindestbeständen und erscheint nur mit dem Bereich „meldungen“. Aufgeklappte Abschnitte bleiben offen, bis die Seite neu geladen wird. Nur Anzeige, keine eigenen Buchungen.
+- **Navigation:** Die Hauptnavigation zeigt Icons (`icon` je Route in `app.js`, Pfade in `ICONS` in `core.js`); der Name steht als Tooltip und `aria-label` am Link, Zähler als kleine Marke am Icon. Passen nicht alle Punkte in die Leiste (52 px je Punkt, `SLOT`), liegen die letzten hinter dem Knopf „Mehr“ (⋯) in einem Menü mit Icon und Namen; Escape oder ein Klick daneben schließt es. Welche Punkte jemand sieht, bestimmt `allowed` an der Route.
+- **Zuweisen als Menüpunkt** (`#zuweisen`, `viewAssign()` in `admin.js`, nur mit dem Bereich „entnommen“): zeigt das Formular zum Zuweisen (Person, Raum, Gegenstand, Menge) direkt auf der Seite; nach dem Buchen ist es wieder leer. Dasselbe Formular (`assignForm()`) steckt im Dialog „Gegenstand zuweisen“ der Verwaltung. Wer was hat und Zurücknehmen bleiben unter „Verwaltung“ → „Entnommen“.
+- **Bestand:** umschaltbar zwischen „Liste“ mit Suche (`#bestand`) und „Katalog“ (`#bestand/katalog`) mit Karten nach Kategorie. Über beiden stehen dieselben Filter (`filters` und `filterBar()` in `views-user.js`): eine Auswahl „Alle Kategorien“ bzw. eine Kategorie (nur Kategorien mit Artikeln im gewählten Raum, dazu „Ohne Kategorie“) und das Häkchen „Verfügbar“ (`availableOf(item) > 0`), das nach dem Laden der Seite gesetzt ist. Filter, Raumauswahl und Suche wirken zusammen; die Filter bleiben beim Wechsel zwischen Liste und Katalog erhalten, bis die Seite neu geladen wird. Passt nichts, hebt „Alle Artikel zeigen“ Kategorie, Häkchen und Suche auf. Kategorien pflegt die Verwaltung unter „Artikel“ → „Kategorien“; beim CSV-Import legt die Spalte `kategorie` unbekannte Kategorien an.
+- **Rückmeldung:** Solange eine Anfrage läuft, setzt `api()` in `core.js` `data-busy` am `<html>`: oben läuft der Balken `#progress` (150 ms verzögert), und Klicks auf Schaltflächen sowie das Absenden von Formularen werden abgefangen, damit nichts doppelt gebucht wird. Der Fokus bleibt dabei stehen; Links und Eingabefelder sind nicht gesperrt. Beim ersten Laden steht „Lager wird geladen“.
+- **Schwaches Netz:** Anfragen brechen nach 15 s ab (Uploads 60 s). Scheitert eine Anfrage an der Verbindung (`error.network`), fragt `attempt()` mit einem bleibenden Hinweis „Erneut versuchen“ / „Abbrechen“ und wartet; der Aufrufer läuft erst danach weiter, offene Dialoge und Eingaben bleiben stehen. Jede schreibende Anfrage trägt `X-Request-Id` (Versuch, laufende Nummer, Prüfsumme des Inhalts). Die Middleware `no_double_booking` in `main.py` merkt sich erfolgreiche Antworten je Sitzung und Kennung (im Speicher, 500 Einträge) und liefert sie bei einer Wiederholung zurück, statt erneut zu buchen. `#offline` zeigt einen Hinweis, solange das Gerät offline ist oder der Server zuletzt nicht erreichbar war. Kein Service Worker, kein Manifest.
 - **Merkliste** reserviert nichts und hat keine Ablaufzeit. Vormerken geht höchstens bis zur gerade verfügbaren Menge (Server prüft in `set_wish`); ist nichts verfügbar, ist „Merken“ gesperrt. Eine ältere höhere Menge bleibt stehen und lässt sich nur verringern.
 - **Entnahme:** Raumansicht markiert Kisten mit offenen Merklisten-Artikeln grün. Kiste antippen, Menge mit +/− anpassen, Haken setzt `picked`. Gebucht wird erst über „Entnahme abschließen“ (`POST /api/checkout`) mit korrigierbarer Liste. Auch Artikel ohne Merkliste können entnommen werden.
 - **Normale Gegenstände:** Entnahme erzeugt einen holdings-Eintrag. Mehrere Nutzer können Teilmengen desselben Artikels halten.
@@ -68,12 +75,16 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - **Mindestbestand:** Warnung bei Verbrauchsmaterial, wenn quantity < min_stock.
 - **Keine Historie:** Es zählt nur der aktuelle Stand.
 - **Räume:** `locTag(item)` zeigt überall Raum und Kistennummer. Die Raumansicht (`roomStage`) hat eine Raumauswahl, sobald es mehrere Räume gibt, und wechselt automatisch in einen Raum mit markierten Kisten. Im Bestand filtert eine Raumauswahl Liste und Katalog. Einen Raum löschen geht nur ohne Artikel und nie beim letzten Raum; Regale, Kisten und Wände gehen mit.
+- **Raumansicht 3D:** Ein Tipp auf ein Regal (Rahmen, Böden, freier Platz im Regal oder der Regalname, nicht eine Kiste) fährt die Kamera vor das Regal (`focusOn()` in `room3d.js`); der Knopf „Ganzer Raum“ (`.stage-back`, in `stage.js`) führt zurück. Am herangezoomten Regal tragen die Kisten ihre Nummer (`labelBoxes()`). Regale zwischen Kamera und einer markierten Kiste oder dem herangezoomten Regal werden halbtransparent (`updateGhosts()`), ihre Kisten lassen Tipps durch; markierte Kisten bleiben deckend grün. Feste Wände werden nicht durchsichtig.
+- **Zur Kiste springen:** `roomStage().focusBox(boxId)` wechselt bei Bedarf den Raum und zeigt die Kiste, ohne sie zu öffnen: in 3D per Kamerafahrt, in 2D durch Blättern zur Kiste mit Fokus und Rahmen. Genutzt von den Listen „Noch offen“ (Raussuchen) und „Noch zurücklegen“ (Bei mir); geöffnet wird die Kiste erst beim Tipp auf die Kiste. Artikel ohne Kiste öffnen weiter direkt den Dialog.
 - **Verwaltung:** Im Artikelformular zeigt eine Raumansicht (`roomStage` mit `fixedRoom`) den gewählten Raum; Kiste antippen wählt sie aus, die gewählte Kiste ist markiert. Unter „Artikel“ eine eingeklappte Liste je Raum, unter „Entnommen“ je Raum eingeklappt, wer was hat, mit Filter nach Raum, Objekt und Person.
+- **Raum-Editor:** Im Regal-Panel drehen „90° drehen“ (um die Mitte) und „Regal duplizieren“ (gleiche Länge, Drehung, Reihen und Kisten, ohne Inhalt; Name ist der nächste freie Buchstabe, Platz bevorzugt in einer Reihe neben dem Original, sonst der nächste freie über `freeSpot()`). Beim Verschieben rasten Regale im Umkreis von 15 cm an Kanten und Mitten der Nachbarn und an den Raumkanten ein (`snapMove()`, gestrichelte Hilfslinie; mit Alt-Taste aus). Regale dürfen sich berühren, aber nicht überlappen und nicht über den Raum hinausragen: Beim Ziehen wird das Regal rot gestrichelt und die Zeile `.plan-status` nennt den Grund, beim Loslassen springt es zurück und nichts wird gespeichert. Dieselbe Prüfung macht der Server in `check_shelf_place()` (Antwort 400), aber nur, wenn sich Lage, Drehung oder Länge ändern; Regale, die in älteren Daten schon ungültig stehen, bleiben bearbeitbar und werden im Grundriss markiert. Wände werden nicht geprüft.
 - **Lageraufbau:** Tiefe 0,6 m gilt für alle Regale, die Höhe hängt von den Reihen ab: 1 Reihe 0,6 m, 2 Reihen 1,2 m, ab 3 Reihen 1,8 m. Länge und Zahl der Reihen (1–8) sind je Regal einstellbar, im Grundriss lassen sich die Enden des gewählten Regals ziehen. Die Reihen teilen sich die Höhe, die Kisten einer Reihe füllen sie komplett und teilen sich die Länge gleichmäßig. Kisten, Reihen und Regale mit Inhalt lassen sich nicht entfernen, der Inhalt muss vorher umgelagert werden.
 
 ## Arbeitsweise
 
 - Nie direkt auf `main` arbeiten. Für jede Änderung zuerst einen Feature-Branch von `main` anlegen (`STP-<Nummer>-<Kurzname>`, z. B. `STP-01-Design`), dann über einen Pull Request zurück nach `main`.
+- Claude committet, mergt und pusht nicht von sich aus, sondern nur auf ausdrückliche Anweisung. Änderungen bleiben bis dahin auf dem Feature-Branch im Arbeitsverzeichnis liegen.
 - Das Repository liegt auf GitHub (`csaern/stadtpiraten`), der Projektordner heißt `stadtpiraten`.
 
 ## Konventionen
@@ -84,7 +95,8 @@ static/js/admin.js       Verwaltung: Meldungen, Entnommen (Raum/Objekt/Person), 
 - Schreibende Routen rufen `db.commit()` ausdrücklich auf.
 - Design minimalistisch: Farben nur über CSS-Variablen in `app.css` (hell und dunkel). Grün (`--mark`) steht ausschließlich für markierte Kisten im Raum.
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
-- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen; sie wird oben rechts angezeigt.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.4.7); sie wird oben rechts neben dem Namen angezeigt.
+- Schreibende Aufrufe im Frontend immer über `attempt(() => api(...))`, sonst fehlen Rückfrage und Schutz vor doppelter Buchung.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 

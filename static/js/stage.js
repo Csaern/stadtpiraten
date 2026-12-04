@@ -10,12 +10,17 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
   let roomId = initialRoom ?? (S.rooms.find((entry) => roomAllowed(entry.id)) ?? S.rooms[0])?.id ?? null;
   let room = null;
   let alive = true;
+  let ready = Promise.resolve();
   let marks = new Set();
   const stage = h('div', { class: 'stage' });
+  const hint = h('div', { class: 'stage-hint' });
+  // Nur in 3D, solange ein Regal herangezoomt ist
+  const back = h('button', { class: 'btn ghost compact stage-back', type: 'button', hidden: true, onclick: () => room?.showRoom?.() }, 'Ganzer Raum');
+  const setFocused = (state) => { back.hidden = !state; hint.textContent = state ? 'Kiste antippen, um sie zu öffnen' : 'Regal antippen zoomt heran, Ziehen dreht'; };
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Ansicht' });
   const roomSelect = h('select', { class: 'compact', 'aria-label': 'Raum', onchange: () => setRoom(Number(roomSelect.value)) });
   const switcher = h('div', { class: 'stage-tools' }, roomSelect, seg);
-  const modeButton = (value, label) => h('button', { type: 'button', 'aria-pressed': String(mode === value), onclick: () => setMode(value) }, label);
+  const modeButton = (value, label) => h('button', { type: 'button', 'aria-pressed': String(mode === value), onclick: () => { ready = setMode(value); } }, label);
   const markedIn = (id) => [...marks].filter((boxId) => boxRoomId(boxId) === id).length;
 
   // Raumauswahl nur, wenn es mehrere Räume gibt. Die Anzahl markierter Kisten hilft beim Wechseln.
@@ -34,7 +39,7 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
     if (next === roomId) return;
     roomId = next;
     drawRooms();
-    setMode(mode);
+    ready = setMode(mode);
   }
 
   async function setMode(next) {
@@ -49,8 +54,9 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
       try {
         const { createRoom3D } = await import('./room3d.js');
         if (!alive || mode !== '3d') return;
-        room = createRoom3D(stage, { onBoxClick, roomId });
-        stage.append(h('div', { class: 'stage-hint' }, 'Ziehen dreht, zwei Finger oder Mausrad zoomen'));
+        room = createRoom3D(stage, { onBoxClick, onFocusChange: setFocused, roomId });
+        setFocused(false);
+        stage.append(hint, back);
       } catch (error) {
         console.error(error);
         toast('Die 3D-Ansicht läuft auf diesem Gerät nicht. Es wird die 2D-Ansicht gezeigt.', true);
@@ -62,7 +68,7 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
     room.setMarks(marks);
   }
   drawRooms();
-  setMode(mode);
+  ready = setMode(mode);
 
   return {
     stage,
@@ -77,6 +83,17 @@ export function roomStage({ onBoxClick, roomId: initialRoom = null, fixedRoom = 
       else room?.setMarks(marks);
     },
     setRoom(next) { if (byId(S.rooms, next)) setRoom(next); },
+    // Zeigt, wo eine Kiste steht: 3D fährt die Kamera vor das Regal, 2D blättert zur Kiste. Geöffnet wird sie nicht.
+    async focusBox(boxId) {
+      const target = boxRoomId(boxId);
+      if (target == null) return;
+      if (target !== roomId) setRoom(target);
+      await ready;
+      if (!alive) return;
+      room?.focusBox?.(boxId);
+      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (mode === '3d') stage.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+    },
     dispose() { alive = false; room?.dispose(); room = null; },
   };
 }

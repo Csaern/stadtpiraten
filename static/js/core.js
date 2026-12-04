@@ -2,11 +2,57 @@
 
 export const S = { me: null, teams: [], rooms: [], walls: [], shelves: [], boxes: [], categories: [], items: [], holdings: [], wishlist: [], users: [], reports: [] };
 
+// ---------- Anfragen, Ladeanzeige und Verbindung ----------
+// Solange eine Anfrage läuft, steht data-busy am <html>: oben läuft ein Balken, Schaltflächen sind gesperrt
+// (Klicks werden abgefangen, der Fokus bleibt wo er ist), damit nichts doppelt gebucht wird.
+let pending = 0;
+let held = false; // gesperrt, solange die Frage „Erneut versuchen?“ offen ist
+const syncBusy = () => document.documentElement.toggleAttribute('data-busy', pending > 0 || held);
+const busy = (step) => { pending += step; syncBusy(); };
+const blockWhileBusy = (event) => {
+  if (!document.documentElement.hasAttribute('data-busy')) return;
+  if (event.type === 'click' && (!event.target.closest?.('button, [role="button"]') || event.target.closest('#toasts'))) return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+document.addEventListener('click', blockWhileBusy, true);
+document.addEventListener('submit', blockWhileBusy, true);
+
+// Dezenter Hinweis, solange das Gerät offline ist oder der Server zuletzt nicht erreichbar war
+let unreachable = false;
+const syncOffline = () => { const note = document.getElementById('offline'); if (note) note.hidden = navigator.onLine && !unreachable; };
+window.addEventListener('online', syncOffline);
+window.addEventListener('offline', syncOffline);
+syncOffline();
+
+// Jede schreibende Anfrage trägt eine Kennung. Wiederholt „Erneut versuchen“ dieselbe Anfrage, erkennt der
+// Server sie daran und bucht nicht doppelt, falls die erste doch angekommen war (nur die Antwort ging verloren).
+let scope = null; // { id, calls } während attempt() läuft
+const shortHash = (text) => { let hash = 5381; for (let index = 0; index < text.length; index++) hash = ((hash * 33) ^ text.charCodeAt(index)) >>> 0; return hash.toString(36); };
+const randomId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+
 export async function api(path, { method = 'GET', body, raw, type } = {}) {
   const options = { method, headers: {}, credentials: 'same-origin' };
   if (raw !== undefined) { options.body = raw; options.headers['Content-Type'] = type; }
   else if (body !== undefined) { options.body = JSON.stringify(body); options.headers['Content-Type'] = 'application/json'; }
-  const response = await fetch(path, options);
+  if (method !== 'GET') {
+    const content = typeof options.body === 'string' ? options.body : raw ? `${raw.name}:${raw.size}` : '';
+    options.headers['X-Request-Id'] = `${scope ? `${scope.id}.${scope.calls++}` : randomId()}.${shortHash(`${method} ${path} ${content}`)}`;
+  }
+  // Bei schwachem Netz nicht endlos warten (Uploads dürfen länger dauern)
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), raw !== undefined ? 60000 : 15000);
+  options.signal = abort.signal;
+  busy(1);
+  let response;
+  try { response = await fetch(path, options); }
+  catch {
+    unreachable = true; syncOffline();
+    const error = new Error(method === 'GET' ? 'Keine Verbindung zum Server.' : 'Keine Verbindung zum Server. Es wurde nichts gebucht.');
+    error.network = true;
+    throw error;
+  } finally { clearTimeout(timer); busy(-1); }
+  unreachable = false; syncOffline();
   let data = null;
   try { data = await response.json(); } catch { /* keine JSON-Antwort */ }
   if (!response.ok) {
@@ -24,10 +70,37 @@ export async function reload() {
 }
 
 // Führt eine Aktion aus und zeigt Fehler als Hinweis an. Gibt false zurück, wenn sie scheitert.
+// Fehlt die Verbindung, bleibt alles stehen (auch Eingaben im offenen Dialog) und es erscheint
+// „Erneut versuchen“; erst danach geht es beim Aufrufer weiter.
 export async function attempt(action) {
-  try { await action(); return true; }
-  catch (error) { toast(error.message, true); return false; }
+  const id = randomId();
+  for (;;) {
+    scope = { id, calls: 0 };
+    try { await action(); return true; }
+    catch (error) {
+      if (!error.network) { toast(error.message, true); return false; }
+      scope = null;
+      if (!(await askRetry(error.message))) return false;
+    } finally { scope = null; }
+  }
 }
+
+// Bleibender Hinweis mit „Erneut versuchen“ und „Abbrechen“. Bis zur Antwort bleiben die übrigen Schaltflächen gesperrt.
+function askRetry(message) {
+  return new Promise((resolve) => {
+    const host = document.getElementById('toasts');
+    const answer = (again) => { element.remove(); hideToasts(host); held = false; syncBusy(); resolve(again); };
+    const retry = h('button', { class: 'btn compact', type: 'button', onclick: () => answer(true) }, 'Erneut versuchen');
+    const element = h('div', { class: 'toast error ask', role: 'alert' },
+      h('span', {}, message),
+      h('div', { class: 'toast-actions' }, retry, h('button', { class: 'btn ghost compact', type: 'button', onclick: () => answer(false) }, 'Abbrechen')));
+    held = true; syncBusy();
+    host.append(element);
+    try { host.hidePopover(); host.showPopover(); } catch { /* ältere Browser */ }
+    retry.focus();
+  });
+}
+const hideToasts = (host) => { if (!host.children.length) { try { host.hidePopover(); } catch { /* egal */ } } };
 
 // ---------- Abgeleitete Daten ----------
 export const byId = (list, id) => list.find((entry) => entry.id === id);
@@ -103,6 +176,13 @@ export function svg(tag, attrs, ...children) {
 
 // Linien-Icons aus einem Satz: 24er-Raster, 1,5 px Strich, Farbe vom umgebenden Text
 const ICONS = {
+  home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V20h14V9.5', 'M10 20v-6h4v6'],
+  bookmark: ['M6 4h12v17l-6-4-6 4Z'],
+  search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z', 'm20 20-4-4'],
+  user: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M4 21a8 8 0 0 1 16 0'],
+  assign: ['M10 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M2.5 21a7.5 7.5 0 0 1 11-6.6', 'M15 18h7', 'm19 15 3 3-3 3'],
+  sliders: ['M4 6h16', 'M4 12h16', 'M4 18h16', 'M15 4v4', 'M8 10v4', 'M17 16v4'],
+  more: ['M5 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z', 'M12 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z', 'M19 11.5a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1Z'],
   check: ['M4.5 12.5l5 5L19.5 7'],
   close: ['M6 6l12 12', 'M18 6L6 18'],
   minus: ['M5 12h14'],
@@ -119,7 +199,7 @@ export function toast(message, isError = false) {
   const element = h('div', { class: 'toast' + (isError ? ' error' : ''), role: isError ? 'alert' : 'status' }, message);
   host.append(element);
   try { host.hidePopover(); host.showPopover(); } catch { /* ältere Browser */ }
-  setTimeout(() => { element.remove(); if (!host.children.length) { try { host.hidePopover(); } catch { /* egal */ } } }, isError ? 5000 : 2800);
+  setTimeout(() => { element.remove(); hideToasts(host); }, isError ? 5000 : 2800);
 }
 
 // Ort eines Artikels: Raum und Kistennummer, z. B. „Lager A-1-3“

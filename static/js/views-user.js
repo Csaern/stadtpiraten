@@ -76,40 +76,73 @@ export function viewBestand(main, rest) {
   show();
 }
 
+// Filter im Bestand, gelten für Liste und Katalog und bleiben beim Wechsel erhalten.
+// category: null = alle, 0 = ohne Kategorie, sonst category_id. „Verfügbar“ ist anfangs gesetzt.
+const filters = { category: null, available: true };
+const categoryOf = (item) => (byId(S.categories, item.category_id) ? item.category_id : 0);
+const matchesFilters = (item) => inBestandRoom(item)
+  && (filters.category == null || categoryOf(item) === filters.category)
+  && (!filters.available || availableOf(item) > 0);
+
+// Kategorie als Auswahl, daneben das Häkchen „Verfügbar“. Zur Wahl stehen nur Kategorien,
+// die im gewählten Raum Artikel haben.
+function filterBar(draw) {
+  const category = h('select', { class: 'compact', 'aria-label': 'Kategorie', onchange: () => { filters.category = category.value === '' ? null : Number(category.value); draw(); } });
+  const available = h('input', { type: 'checkbox', onchange: () => { filters.available = available.checked; draw(); } });
+  const sync = () => {
+    const items = S.items.filter(inBestandRoom);
+    const used = [...S.categories.filter((entry) => items.some((item) => item.category_id === entry.id)),
+      ...(items.some((item) => categoryOf(item) === 0) ? [{ id: 0, name: 'Ohne Kategorie' }] : [])];
+    if (filters.category != null && !used.some((entry) => entry.id === filters.category)) filters.category = null;
+    fill(category, h('option', { value: '' }, 'Alle Kategorien'), used.map((entry) => h('option', { value: String(entry.id) }, entry.name)));
+    category.value = filters.category == null ? '' : String(filters.category);
+    available.checked = filters.available;
+  };
+  return { element: h('div', { class: 'bar filter-bar' }, category, h('label', { class: 'check-line' }, available, h('span', {}, 'Verfügbar'))), sync };
+}
+
+// Hinweis, wenn nichts passt, mit dem Weg zurück zu allen Artikeln
+function emptyNote(text, draw, clearSearch) {
+  const reset = () => { filters.category = null; filters.available = false; clearSearch?.(); draw(); };
+  return h('div', { class: 'empty' }, h('p', {}, text),
+    h('button', { class: 'btn ghost compact', type: 'button', onclick: reset }, 'Alle Artikel zeigen'));
+}
+
 function drawListe(main) {
   let query = '';
+  const search = h('input', { class: 'grow', type: 'search', placeholder: 'Artikel suchen', 'aria-label': 'Artikel suchen', oninput: () => { query = search.value.trim().toLowerCase(); draw(); } });
+  const bar = filterBar(() => draw());
   const list = h('div', { class: 'list' });
   const draw = () => {
-    const items = S.items.filter((item) => inBestandRoom(item) && (!query || `${item.name} ${item.sku} ${item.description} ${categoryName(item)} ${roomName(item.room_id)}`.toLowerCase().includes(query)));
-    fill(list, items.map((item) => itemRow(item, draw)), items.length ? null : h('p', { class: 'empty' }, 'Kein Artikel passt zur Suche.'));
+    bar.sync();
+    // Suche und Filter wirken zusammen
+    const items = S.items.filter((item) => matchesFilters(item) && (!query || `${item.name} ${item.sku} ${item.description} ${categoryName(item)} ${roomName(item.room_id)}`.toLowerCase().includes(query)));
+    fill(list, items.map((item) => itemRow(item, draw)),
+      items.length || !S.items.some(inBestandRoom) ? null : emptyNote(query ? 'Kein Artikel passt zur Suche und zu den Filtern.' : 'Kein Artikel passt zu den Filtern.', draw, query ? () => { search.value = ''; query = ''; } : null),
+      S.items.some(inBestandRoom) ? null : h('p', { class: 'empty' }, bestandRoom == null ? 'Im Bestand gibt es noch keine Artikel.' : 'In diesem Raum gibt es noch keine Artikel.'));
   };
-  main.append(
-    h('div', { class: 'bar' }, h('input', { class: 'grow', type: 'search', placeholder: 'Artikel suchen', 'aria-label': 'Artikel suchen', oninput: (event) => { query = event.target.value.trim().toLowerCase(); draw(); } })),
-    list);
+  main.append(h('div', { class: 'bar' }, search), bar.element, list);
   draw();
 }
 
 function drawKatalog(main) {
-  let active = null; // null = alle, 0 = ohne Kategorie, sonst category_id
-  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Kategorie' });
+  const bar = filterBar(() => draw());
   const body = h('div', {});
   const draw = () => {
-    const items = S.items.filter(inBestandRoom);
+    bar.sync();
+    const items = S.items.filter(matchesFilters);
     const groups = [
       ...S.categories.map((category) => ({ id: category.id, name: category.name, items: items.filter((item) => item.category_id === category.id) })),
-      { id: 0, name: 'Ohne Kategorie', items: items.filter((item) => !byId(S.categories, item.category_id)) },
+      { id: 0, name: 'Ohne Kategorie', items: items.filter((item) => categoryOf(item) === 0) },
     ].filter((group) => group.items.length);
-    if (active != null && !groups.some((group) => group.id === active)) active = null;
-    const chip = (id, label) => h('button', { type: 'button', 'aria-pressed': String(active === id), onclick: () => { active = id; draw(); } }, label);
-    fill(chips, chip(null, 'Alle'), groups.map((group) => chip(group.id, group.name)));
-    const shown = groups.filter((group) => active == null || group.id === active);
-    fill(body, shown.length
-      ? shown.map((group) => h('section', { class: 'catalog-group' },
+    fill(body, groups.length
+      ? groups.map((group) => h('section', { class: 'catalog-group' },
         h('h2', {}, group.name, h('span', { class: 'muted' }, ` ${group.items.length}`)),
         h('div', { class: 'cards' }, group.items.map((item) => itemCard(item, draw)))))
-      : h('p', { class: 'empty' }, bestandRoom == null ? 'Im Bestand gibt es noch keine Artikel.' : 'In diesem Raum gibt es noch keine Artikel.'));
+      : S.items.some(inBestandRoom) ? emptyNote('Kein Artikel passt zu den Filtern.', draw)
+        : h('p', { class: 'empty' }, bestandRoom == null ? 'Im Bestand gibt es noch keine Artikel.' : 'In diesem Raum gibt es noch keine Artikel.'));
   };
-  main.append(chips, body);
+  main.append(bar.element, body);
   draw();
 }
 
@@ -212,7 +245,7 @@ export function viewMeine(main) {
         : h('p', { class: 'muted' }, 'Alles zurückgelegt. Schließe die Rückgabe ab.'),
       open.length ? [h('h3', {}, 'Noch zurücklegen'), h('div', { class: 'list' }, open.map(({ holding, item }) => h('div', { class: 'row' },
         h('div', { class: 'row-main' },
-          h('button', { class: 'title', type: 'button', onclick: () => openBox(item.box_id ?? null) }, item.name, typeTag(item)),
+          h('button', { class: 'title', type: 'button', onclick: () => (item.box_id ? view.focusBox(item.box_id) : openBox(null)) }, item.name, typeTag(item)),
           h('div', { class: 'row-meta' }, h('span', {}, amount(holding, item)), h('span', {}, 'gehört in'), locTag(item))))))] : null,
       done.length ? [h('h3', {}, 'Zurückgelegt'), h('div', { class: 'list' }, done.map(({ item }) => h('div', { class: 'row' },
         h('div', { class: 'row-main' }, h('button', { class: 'title', type: 'button', onclick: () => openBox(item.box_id ?? null) }, item.name, typeTag(item)), h('div', { class: 'row-meta' }, locTag(item))),

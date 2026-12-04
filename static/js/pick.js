@@ -31,7 +31,7 @@ export function viewPick(main) {
     fill(lists,
       open.length ? [h('h3', {}, 'Noch offen'), h('div', { class: 'list' }, open.map(({ wish, item }) => h('div', { class: 'row' },
         h('div', { class: 'row-main' },
-          h('button', { class: 'title', type: 'button', onclick: () => (item.box_id ? openBox(item.box_id) : openPick('Ohne Kiste', [item])) }, item.name),
+          h('button', { class: 'title', type: 'button', onclick: () => (item.box_id ? view.focusBox(item.box_id) : openPick('Ohne Kiste', [item])) }, item.name),
           h('div', { class: 'row-meta' }, locTag(item), h('span', {}, `${wish.quantity} ${item.unit} gewünscht`))))))] : null,
       picked.length ? [h('h3', {}, 'Eingesammelt'), h('div', { class: 'list' }, picked.map(({ wish, item }) => h('div', { class: 'row' },
         h('div', { class: 'row-main' }, h('div', { class: 'title' }, item.name), h('div', { class: 'row-meta' }, locTag(item),

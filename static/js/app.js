@@ -6,7 +6,7 @@ import { viewAdmin, viewAssign } from './admin.js';
 import { viewStart } from './start.js';
 
 // Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
-export const VERSION = '0.6.1';
+export const VERSION = '0.6.3';
 
 const root = document.getElementById('app');
 const routes = {

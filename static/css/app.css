@@ -151,6 +151,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.stage-back { background: var(--surface); border-color: var(--line); }
 .btn.compact { min-height: 2.5rem; padding: 0 1rem; font-size: 0.9375rem; }
 .btn.block { display: flex; width: 100%; }
+.btn.icon-only { width: 2.5rem; padding: 0; flex: none; }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .link { background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; color: var(--muted); transition: color 0.14s var(--ease); }
 

@@ -179,6 +179,9 @@ export function svg(tag, attrs, ...children) {
 const ICONS = {
   chevron: ['m6 9 6 6 6-6'],
   back: ['m15 5-7 7 7 7'],
+  edit: ['M4 20h4L19 9l-4-4L4 16Z', 'm13.5 6.5 4 4'],
+  wall: ['M3 6h18v12H3Z', 'M3 12h18', 'M9 6v6', 'M15 12v6'],
+  shelf: ['M5 3v18', 'M19 3v18', 'M5 7h14', 'M5 13h14', 'M5 19h14'],
   forward: ['m9 5 7 7-7 7'],
   bell: ['M6 9a6 6 0 0 1 12 0c0 6 2 7.5 2 7.5H4S6 15 6 9Z', 'M10 20a2 2 0 0 0 4 0'],
   out: ['M12 15V4', 'm7.5 8 4.5-4 4.5 4', 'M4 14v5h16v-5'],

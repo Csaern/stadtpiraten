@@ -412,18 +412,20 @@ function tabLager(body) {
   const refresh = async () => { await reload(); draw(); };
   const draw = () => { drawBar(); drawPlan(); drawPanel(); preview?.rebuild(); };
 
+  // Schaltfläche nur mit Icon; der Name steht als Tooltip und für Vorleseprogramme am Knopf
+  const tool = (name, label, onclick, primary = false) => h('button', { class: 'btn compact icon-only' + (primary ? '' : ' ghost'), type: 'button', title: label, 'aria-label': label, onclick }, icon(name, 20));
   function drawBar() {
     const room = activeRoom();
     const select = picker({ compact: true, label: 'Raum', title: 'Raum wählen', value: room?.id ?? '', onchange: () => switchRoom(Number(select.value)), options: roomOptions() });
     fill(bar,
       select,
       room ? h('span', { class: 'muted small' }, `${room.width} × ${room.depth} m`) : null,
-      room ? h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openRoomForm(room) }, 'Raum bearbeiten') : null,
-      h('button', { class: 'btn ghost compact', type: 'button', onclick: () => openRoomForm(null) }, 'Raum anlegen'),
+      room ? tool('edit', 'Raum bearbeiten', () => openRoomForm(room)) : null,
+      tool('plus', 'Raum anlegen', () => openRoomForm(null)),
       h('span', { class: 'grow' }),
       previewButton,
-      h('button', { class: 'btn ghost compact', type: 'button', onclick: addWall }, 'Wand hinzufügen'),
-      h('button', { class: 'btn compact', type: 'button', onclick: addShelf }, 'Regal hinzufügen'));
+      tool('wall', 'Wand hinzufügen', addWall),
+      tool('shelf', 'Regal hinzufügen', addShelf, true));
   }
 
   function switchRoom(roomId) {
@@ -582,7 +584,7 @@ function tabLager(body) {
     });
     plan.append(guides);
     showStatus(null);
-    fill(planHost, plan, planStatus, h('p', { class: 'muted small', style: 'margin-top:0.5rem' }, 'Regale und Wände mit der Maus oder dem Finger verschieben. Regale rasten an Kanten und Fluchten der Nachbarn ein (mit gedrückter Alt-Taste nicht); sie dürfen sich nicht überlappen und nicht über den Raum hinausragen. Beim gewählten Regal oder der gewählten Wand lassen sich die Enden ziehen. Die dicke Kante eines Regals ist die Vorderseite, gestrichelte Wände sind transparent. Ein Kästchen entspricht einem Meter.'));
+    fill(planHost, plan, planStatus);
   }
 
   function drawPanel() {
@@ -590,8 +592,6 @@ function tabLager(body) {
     const shelf = selected?.type === 'shelf' ? byId(S.shelves, selected.id) : null;
     if (!shelf) return fill(panel, h('p', { class: 'muted', style: 'margin:0' }, 'Wähle im Grundriss ein Regal oder eine Wand aus oder lege etwas Neues an.'));
     const name = h('input', { type: 'text', value: shelf.name, maxLength: 20 });
-    const x = h('input', { type: 'number', step: 0.1, value: shelf.x });
-    const z = h('input', { type: 'number', step: 0.1, value: shelf.z });
     const rotation = h('input', { type: 'number', step: 15, value: shelf.rotation });
     const width = h('input', { type: 'number', min: SHELF.minWidth, max: SHELF.maxWidth, step: 0.1, value: shelf.width });
     // Reihen: Anzahl einstellbar, je Reihe die Zahl der Kisten. Eingaben bleiben beim Ändern der Reihenzahl erhalten.
@@ -608,7 +608,7 @@ function tabLager(body) {
     rowCount.oninput = drawRows;
     drawRows();
     const save = async () => {
-      const payload = { name: name.value, x: number(x, shelf.x), z: number(z, shelf.z), rotation: number(rotation), width: number(width, shelf.width), levels: levels.map((input) => number(input, 1)) };
+      const payload = { name: name.value, x: shelf.x, z: shelf.z, rotation: number(rotation), width: number(width, shelf.width), levels: levels.map((input) => number(input, 1)) };
       if (await attempt(() => api(`/api/shelves/${shelf.id}`, { method: 'PUT', body: payload }))) toast('Regal gespeichert');
       refresh();
     };
@@ -643,9 +643,9 @@ function tabLager(body) {
     fill(panel,
       h('h2', {}, `Regal ${shelf.name}`),
       field('Name', name),
-      h('div', { class: 'cols three' }, field('X (m)', x), field('Z (m)', z), field('Drehung (°)', rotation)),
-      h('div', { class: 'cols' }, field('Länge (m)', width), field('Reihen (1 bis 8)', rowCount)),
-      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Kisten pro Reihe (1 bis 20). Die Kisten füllen die Reihe und teilen sich die Länge gleichmäßig.'),
+      // Die Lage bestimmt man im Grundriss durch Ziehen, deshalb hier keine Felder für X und Z
+      h('div', { class: 'cols three' }, field('Drehung (°)', rotation), field('Länge (m)', width), field('Reihen (1–8)', rowCount)),
+      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Kisten pro Reihe (1 bis 20)'),
       rowsHost,
       h('div', { class: 'bar' }, h('button', { class: 'btn compact', type: 'button', onclick: save }, 'Regal speichern'),
         h('button', { class: 'btn ghost compact', type: 'button', onclick: turn }, '90° drehen'),
@@ -657,11 +657,10 @@ function tabLager(body) {
 
   function drawWallPanel(wall) {
     if (!wall) { selected = null; return drawPanel(); }
-    const coords = ['x1', 'z1', 'x2', 'z2'].map((key) => h('input', { type: 'number', step: 0.1, value: wall[key], 'aria-label': key }));
     const transparent = h('input', { type: 'checkbox', checked: Boolean(wall.transparent) });
-    const save = async (values = {}) => {
-      const [x1, z1, x2, z2] = coords.map((input, index) => number(input, wall[['x1', 'z1', 'x2', 'z2'][index]]));
-      if (await attempt(() => api(`/api/walls/${wall.id}`, { method: 'PUT', body: { ...wallPayload(wall), x1, z1, x2, z2, transparent: transparent.checked, ...values } }))) toast('Wand gespeichert');
+    // Lage und Länge bestimmt man im Grundriss durch Ziehen; hier bleibt nur „Transparent“, das sofort gespeichert wird
+    const save = async () => {
+      if (await attempt(() => api(`/api/walls/${wall.id}`, { method: 'PUT', body: { ...wallPayload(wall), transparent: transparent.checked } }))) toast('Wand gespeichert');
       refresh();
     };
     transparent.onchange = () => save();
@@ -673,13 +672,9 @@ function tabLager(body) {
     const length = Math.hypot(wall.x2 - wall.x1, wall.z2 - wall.z1);
     fill(panel,
       h('h2', {}, 'Wand'),
-      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Anfang'),
-      h('div', { class: 'cols' }, field('X (m)', coords[0]), field('Z (m)', coords[1])),
-      h('p', { class: 'muted small', style: 'margin-bottom:0.25rem' }, 'Ende'),
-      h('div', { class: 'cols' }, field('X (m)', coords[2]), field('Z (m)', coords[3])),
       h('p', { class: 'muted small' }, `Länge ${length.toLocaleString('de-DE', { maximumFractionDigits: 2 })} m`),
       h('label', { class: 'check-line' }, transparent, h('span', {}, 'Transparent')),
-      h('div', { class: 'bar' }, h('button', { class: 'btn compact', type: 'button', onclick: () => save() }, 'Wand speichern'), h('button', { class: 'btn danger compact', type: 'button', onclick: remove }, 'Entfernen')));
+      h('div', { class: 'bar' }, h('button', { class: 'btn danger compact', type: 'button', onclick: remove }, 'Entfernen')));
   }
 
   async function addShelf() {

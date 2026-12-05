@@ -1,8 +1,16 @@
 // Ansichten für alle Nutzer: Bestand, Merkliste und "Bei mir" (Rückgabe).
 import { roomStage } from './stage.js';
-import { S, api, reload, attempt, h, fill, toast, byId, boxTitle, categoryName, roomName, canBorrow, roomAllowed, availableOf, holdersOf, wishOf, myHoldings, statusText, locTag, thumb, icon, stepper, openDialog, openReportDialog } from './core.js';
+import { S, api, reload, attempt, h, fill, toast, picker, byId, boxTitle, categoryName, roomName, canBorrow, roomAllowed, availableOf, holdersOf, wishOf, myHoldings, locTag, thumb, icon, stepper, openDialog, openReportDialog } from './core.js';
 
 const typeTag = (item) => [item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null, item.assign_only ? h('span', { class: 'tag' }, 'Nur Zuweisung') : null];
+// Kurzfassung für Bestand und Katalog: nur, wie viel gerade da ist. Alles Weitere steht im Blatt zum Artikel.
+function shortStatus(item) {
+  const available = availableOf(item);
+  if (item.kind === 'consumable') return available > 0 ? `${available} ${item.unit}` : 'Aufgebraucht';
+  if (available < 1) return 'Entnommen';
+  return item.quantity === 1 ? 'Verfügbar' : `${available} verfügbar`;
+}
+const statusNote = (item) => h('span', { class: 'row-note' + (availableOf(item) > 0 ? '' : ' none') }, shortStatus(item));
 
 async function setWish(item, quantity, after) {
   if (await attempt(() => api(`/api/wishlist/${item.id}`, { method: 'PUT', body: { quantity } }))) { await reload(); after(); }
@@ -15,13 +23,20 @@ function openItemDialog(item, after) {
     body: [
       item.photo ? h('img', { class: 'photo-large', src: `/uploads/${item.photo}`, alt: item.name }) : null,
       item.description ? h('p', {}, item.description) : null,
-      h('div', { class: 'row-meta' }, locTag(item), h('span', {}, statusText(item))),
-      item.sku || item.category_id ? h('p', { class: 'muted small', style: 'margin-top:1rem' }, [categoryName(item), item.sku && `Artikelnummer ${item.sku}`].filter(Boolean).join(' · ')) : null,
-      holders.length ? h('p', { class: 'small', style: 'margin-top:1rem' }, 'Aktuell bei: ' + holders.map((entry) => `${entry.user_name} (${entry.quantity})`).join(', ')) : null,
+      // Was die Zeile im Bestand nicht zeigt, steht hier: Ort, Bestand, Art, Kategorie, Nummer, wer es hat
+      h('dl', { class: 'facts' },
+        fact('Ort', locTag(item)),
+        fact(item.kind === 'consumable' ? 'Vorrat' : 'Verfügbar', availableOf(item) > 0 ? (item.kind === 'consumable' ? `${availableOf(item)} ${item.unit}` : `${availableOf(item)} von ${item.quantity} ${item.unit}`) : (item.kind === 'consumable' ? 'Aufgebraucht' : `0 von ${item.quantity} ${item.unit}`)),
+        fact('Art', [item.kind === 'consumable' ? 'Verbrauchsmaterial' : 'Leihartikel', item.assign_only ? 'nur zuweisbar' : null].filter(Boolean).join(', ')),
+        categoryName(item) ? fact('Kategorie', categoryName(item)) : null,
+        item.sku ? fact('Artikelnummer', item.sku) : null,
+        holders.length ? fact('Aktuell bei', holders.map((entry) => `${entry.user_name} (${entry.quantity})`).join(', ')) : null),
     ],
     actions: [h('button', { class: 'btn ghost', type: 'button', onclick: () => { dialog.close(); openReportDialog(item, after); } }, 'Defekt melden')],
   });
 }
+
+const fact = (name, value) => h('div', {}, h('dt', {}, name), h('dd', {}, value));
 
 function wishControl(item, redraw) {
   const wish = wishOf(item);
@@ -33,10 +48,10 @@ function wishControl(item, redraw) {
 }
 
 function itemRow(item, redraw) {
-  return h('div', { class: 'row' }, thumb(item),
-    h('div', { class: 'row-main' },
-      h('button', { class: 'title', type: 'button', onclick: () => openItemDialog(item, redraw) }, item.name, typeTag(item)),
-      h('div', { class: 'row-meta' }, locTag(item), h('span', {}, statusText(item)))),
+  // Schlanke Zeile: Name, wie viel da ist, Merken. Ein Tipp auf den Namen öffnet das Blatt mit allen Angaben.
+  return h('div', { class: 'row slim' },
+    h('button', { class: 'row-open', type: 'button', onclick: () => openItemDialog(item, redraw) },
+      h('span', { class: 'title' }, item.name), statusNote(item)),
     h('div', { class: 'row-side' }, wishControl(item, redraw)));
 }
 
@@ -46,9 +61,8 @@ function itemCard(item, redraw) {
     h('button', { class: 'card-photo', type: 'button', tabIndex: -1, 'aria-hidden': 'true', onclick: open },
       item.photo ? h('img', { src: `/uploads/${item.photo}`, alt: '', loading: 'lazy' }) : icon('box', 32)),
     h('div', { class: 'card-body' },
-      h('button', { class: 'title', type: 'button', onclick: open }, item.name, typeTag(item)),
-      item.description ? h('p', { class: 'card-text' }, item.description) : null,
-      h('div', { class: 'row-meta' }, h('span', {}, statusText(item)), S.rooms.length > 1 ? h('span', {}, roomName(item.room_id)) : null)),
+      h('button', { class: 'title', type: 'button', onclick: open }, item.name),
+      statusNote(item)),
     h('div', { class: 'card-foot' }, wishControl(item, redraw)));
 }
 
@@ -66,8 +80,8 @@ export function viewBestand(main, rest) {
   const rooms = S.rooms.filter((room) => roomAllowed(room.id));
   if (bestandRoom != null && !rooms.some((room) => room.id === bestandRoom)) bestandRoom = null;
   const roomSelect = rooms.length > 1
-    ? h('select', { class: 'compact', 'aria-label': 'Raum', value: bestandRoom == null ? '' : String(bestandRoom), onchange: (event) => { bestandRoom = event.target.value ? Number(event.target.value) : null; show(); } },
-      h('option', { value: '' }, 'Alle Räume'), rooms.map((room) => h('option', { value: String(room.id) }, room.name)))
+    ? picker({ compact: true, label: 'Raum', title: 'Raum wählen', value: bestandRoom ?? '', onchange: (event) => { const value = event.currentTarget.value; bestandRoom = value ? Number(value) : null; show(); },
+      options: [{ value: '', label: 'Alle Räume' }, ...rooms.map((room) => ({ value: room.id, label: room.name }))] })
     : null;
   main.append(h('div', { class: 'bar' },
     h('h1', { class: 'grow', style: 'margin:0' }, 'Bestand'),
@@ -87,14 +101,14 @@ const matchesFilters = (item) => inBestandRoom(item)
 // Kategorie als Auswahl, daneben das Häkchen „Verfügbar“. Zur Wahl stehen nur Kategorien,
 // die im gewählten Raum Artikel haben.
 function filterBar(draw) {
-  const category = h('select', { class: 'compact', 'aria-label': 'Kategorie', onchange: () => { filters.category = category.value === '' ? null : Number(category.value); draw(); } });
+  const category = picker({ compact: true, label: 'Kategorie', title: 'Kategorie wählen', onchange: () => { filters.category = category.value === '' ? null : Number(category.value); draw(); } });
   const available = h('input', { type: 'checkbox', onchange: () => { filters.available = available.checked; draw(); } });
   const sync = () => {
     const items = S.items.filter(inBestandRoom);
     const used = [...S.categories.filter((entry) => items.some((item) => item.category_id === entry.id)),
       ...(items.some((item) => categoryOf(item) === 0) ? [{ id: 0, name: 'Ohne Kategorie' }] : [])];
     if (filters.category != null && !used.some((entry) => entry.id === filters.category)) filters.category = null;
-    fill(category, h('option', { value: '' }, 'Alle Kategorien'), used.map((entry) => h('option', { value: String(entry.id) }, entry.name)));
+    category.setOptions([{ value: '', label: 'Alle Kategorien' }, ...used.map((entry) => ({ value: entry.id, label: entry.name }))]);
     category.value = filters.category == null ? '' : String(filters.category);
     available.checked = filters.available;
   };
@@ -165,7 +179,7 @@ export function viewMerkliste(main) {
                 : wish.quantity > available ? h('span', { class: 'alert' }, available ? `Nur noch ${available} verfügbar` : 'Zurzeit nicht verfügbar') : null)),
           h('div', { class: 'row-side' }, stepper({ value: wish.quantity, min: 0, max: Math.max(available, wish.quantity), label: `Menge ${item.name}`, onChange: (quantity) => setWish(item, quantity, draw) })));
       })),
-      h('div', { class: 'sticky-action' }, h('a', { class: 'btn block', href: '#raussuchen' }, 'Im Lager raussuchen')));
+      h('div', { class: 'sticky-action' }, h('a', { class: 'btn block', href: '#raussuchen' }, 'Im Lager entnehmen')));
   };
   main.append(h('h1', {}, 'Merkliste'), body);
   draw();
@@ -212,7 +226,7 @@ export function viewMeine(main) {
       body: here.length
         ? [hasConsumable ? h('p', { class: 'muted' }, 'Bei Verbrauchsmaterial gibst du an, wie viel zurück in die Kiste kommt. Der Rest gilt als verbraucht.') : null,
           h('div', { class: 'list' }, here.map(row))]
-        : h('p', { class: 'muted' }, 'Von den ausgewählten Gegenständen gehört nichts in diese Kiste.'),
+        : h('p', { class: 'muted' }, 'Von den ausgewählten Artikeln gehört nichts in diese Kiste.'),
       actions: [h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Fertig')],
     });
   }

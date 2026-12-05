@@ -1,6 +1,6 @@
 // "Gegenstände raussuchen": Raumansicht mit grün markierten Kisten, Abhaken pro Kiste,
 // zum Schluss eine korrigierbare Liste, die die Entnahme bucht.
-import { S, api, reload, attempt, h, icon, fill, toast, byId, boxTitle, canBorrow, availableOf, wishOf, statusText, locTag, stepper, openDialog } from './core.js';
+import { S, api, reload, attempt, h, icon, fill, toast, byId, boxTitle, canBorrow, availableOf, wishOf, statusText, locTag, stepper, openDialog, picker } from './core.js';
 import { roomStage } from './stage.js';
 
 // Artikel mit „nur zuweisen“: je Stück die Person, die es bekommt (Artikel-ID → Liste von Nutzer-IDs).
@@ -61,9 +61,9 @@ export function viewPick(main) {
         const chosen = peopleOf(item, amount.get());
         assignees.set(item.id, chosen);
         fill(people, chosen.map((userId, index) => {
-          const select = h('select', { 'aria-label': `${item.name}, Stück ${index + 1} zuweisen an`, value: userId == null ? '' : String(userId),
-            onchange: () => { chosen[index] = select.value ? Number(select.value) : null; update(); } },
-            h('option', { value: '' }, 'Person wählen'), S.users.map((user) => h('option', { value: String(user.id) }, user.name)));
+          const select = picker({ title: 'Person wählen', placeholder: 'Person wählen', label: `${item.name}, Stück ${index + 1} zuweisen an`, value: userId,
+            onchange: () => { chosen[index] = select.value ? Number(select.value) : null; update(); },
+            options: S.users.map((user) => ({ value: user.id, label: user.name })) });
           return h('label', { class: 'field' }, h('span', {}, chosen.length > 1 ? `Stück ${index + 1} für` : 'Zuweisen an'), select);
         }));
       };
@@ -104,7 +104,7 @@ export function viewPick(main) {
     const dialog = openDialog({
       title: 'Entnahme bestätigen',
       body: [
-        h('p', { class: 'muted' }, 'Stimmen die Mengen? Nach dem Bestätigen sind die Gegenstände auf dich gebucht, Verbrauchsmaterial wird abgezogen. Zugewiesene Gegenstände gehen an die genannten Personen.'),
+        h('p', { class: 'muted' }, 'Stimmen die Mengen? Nach dem Bestätigen sind die Artikel auf dich gebucht, Verbrauchsmaterial wird abgezogen. Zugewiesene Artikel gehen an die genannten Personen.'),
         h('div', { class: 'list' }, lines.map(({ item, wish, control }) => h('div', { class: 'row' },
           h('div', { class: 'row-main' }, h('div', { class: 'title' }, item.name, item.kind === 'consumable' ? h('span', { class: 'tag' }, 'Verbrauch') : null),
             h('div', { class: 'row-meta' }, locTag(item), item.assign_only ? h('span', {}, peopleText(item, wish.picked)) : null)),
@@ -125,7 +125,7 @@ export function viewPick(main) {
     });
   }
 
-  main.append(h('h1', {}, 'Gegenstände raussuchen'), h('div', { class: 'bar' }, h('div', { class: 'grow' }, progress), view.switcher), view.stage, lists);
+  main.append(h('h1', {}, 'Entnehmen'), h('div', { class: 'bar' }, h('div', { class: 'grow' }, progress), view.switcher), view.stage, lists);
   progress.style.margin = '0';
   update();
   return () => view.dispose();

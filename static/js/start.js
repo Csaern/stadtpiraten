@@ -1,6 +1,6 @@
 // Startseite: der Weg ins Lager, dazu eingeklappt „Bei mir“, die Merkliste in Kurzform und die Verwaltung
 // als Wegweiser in ihre Bereiche. Mit dem Bereich „Entnommen“ führt ein Knopf direkt zum Zuweisen.
-import { S, h, fill, byId, can, canManage, myHoldings, lowStock, locTag } from './core.js';
+import { S, h, fill, icon, byId, can, canManage, myHoldings, lowStock, locTag } from './core.js';
 
 const SHORT = 5; // so viele Einträge der Merkliste zeigt die Startseite
 const open = new Set(); // aufgeklappte Abschnitte, bleiben bis zum Neuladen der Seite so
@@ -22,7 +22,7 @@ export function viewStart(main) {
   // Zeile, die in einen Bereich der Verwaltung führt
   const way = (area, title, text, urgent = false) => (can(area) ? h('a', { class: 'row row-link', href: `#verwaltung/${area}` },
     h('div', { class: 'row-main' }, h('div', { class: 'title' }, title), h('div', { class: 'row-meta' }, h('span', { class: urgent ? 'alert' : null }, text))),
-    h('span', { class: 'row-go', 'aria-hidden': 'true' }, '›')) : null);
+    h('span', { class: 'row-go', 'aria-hidden': 'true' }, icon('forward', 16))) : null);
   const plural = (number, one, many) => `${number} ${number === 1 ? one : many}`;
 
   const draw = () => {
@@ -36,8 +36,8 @@ export function viewStart(main) {
     fill(main,
       h('h1', {}, 'Start'),
       h('div', { class: 'start-actions' },
-        h('a', { class: 'btn block', href: '#raussuchen' }, 'Gegenstände raussuchen'),
-        can('entnommen') ? h('a', { class: 'btn ghost block', href: '#zuweisen' }, 'Gegenstand zuweisen') : null),
+        h('a', { class: 'btn block', href: '#raussuchen' }, 'Artikel entnehmen'),
+        can('entnommen') ? h('a', { class: 'btn ghost block', href: '#zuweisen' }, 'Artikel zuweisen') : null),
       section('meine', 'Bei mir', holdings.length,
         holdings.length
           ? [h('div', { class: 'list' }, holdings.map(({ holding, item }) => row(item, `${holding.quantity} ${item.unit}`))),
@@ -58,7 +58,7 @@ export function viewStart(main) {
           way('entnommen', 'Entnommen', taken ? `${plural(taken, 'Entnahme', 'Entnahmen')} · wer hat was, zurücknehmen` : 'Zurzeit ist nichts entnommen'),
           way('artikel', 'Artikel', `${S.items.length} Artikel · anlegen, bearbeiten, Kategorien`),
           way('lager', 'Räume', `${plural(S.rooms.length, 'Raum', 'Räume')} · Regale, Kisten und Wände`),
-          way('nutzer', 'Nutzer', `${plural(S.users.length, 'Person', 'Personen')} · Teams und Rechte`))) : null);
+          way('nutzer', 'Personen und Teams', `${plural(S.users.length, 'Person', 'Personen')} · Teams und Rechte`))) : null);
   };
   draw();
 }

@@ -1,4 +1,5 @@
 // Gemeinsame Bausteine: Daten vom Server, Hilfsfunktionen und kleine Bedienelemente.
+import { attachSheet } from './motion.js';
 
 export const S = { me: null, teams: [], rooms: [], walls: [], shelves: [], boxes: [], categories: [], items: [], holdings: [], wishlist: [], users: [], reports: [] };
 
@@ -105,7 +106,7 @@ const hideToasts = (host) => { if (!host.children.length) { try { host.hidePopov
 // ---------- Abgeleitete Daten ----------
 export const byId = (list, id) => list.find((entry) => entry.id === id);
 // Rechte kommen aus den Teams (GET /api/state liefert sie zusammengefasst in S.me)
-export const AREA_LABELS = { meldungen: 'Meldungen', entnommen: 'Entnommen', artikel: 'Artikel', lager: 'Räume', nutzer: 'Nutzer und Teams' };
+export const AREA_LABELS = { meldungen: 'Meldungen', entnommen: 'Entnommen', artikel: 'Artikel', lager: 'Räume', nutzer: 'Personen und Teams' };
 export const can = (area) => Boolean(S.me?.areas?.includes(area));
 export const canManage = () => Boolean(S.me?.areas?.length);
 export const canBorrow = (item) => item.can_borrow !== false;
@@ -176,6 +177,16 @@ export function svg(tag, attrs, ...children) {
 
 // Linien-Icons aus einem Satz: 24er-Raster, 1,5 px Strich, Farbe vom umgebenden Text
 const ICONS = {
+  chevron: ['m6 9 6 6 6-6'],
+  back: ['m15 5-7 7 7 7'],
+  edit: ['M4 20h4L19 9l-4-4L4 16Z', 'm13.5 6.5 4 4'],
+  wall: ['M3 6h18v12H3Z', 'M3 12h18', 'M9 6v6', 'M15 12v6'],
+  shelf: ['M5 3v18', 'M19 3v18', 'M5 7h14', 'M5 13h14', 'M5 19h14'],
+  forward: ['m9 5 7 7-7 7'],
+  bell: ['M6 9a6 6 0 0 1 12 0c0 6 2 7.5 2 7.5H4S6 15 6 9Z', 'M10 20a2 2 0 0 0 4 0'],
+  out: ['M12 15V4', 'm7.5 8 4.5-4 4.5 4', 'M4 14v5h16v-5'],
+  rooms: ['M4 4h16v16H4Z', 'M4 13h9', 'M13 4v16'],
+  users: ['M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M2 21a7 7 0 0 1 14 0', 'M16.5 4.5a4 4 0 0 1 0 7', 'M18.5 14.6A7 7 0 0 1 22 21'],
   home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V20h14V9.5', 'M10 20v-6h4v6'],
   bookmark: ['M6 4h12v17l-6-4-6 4Z'],
   search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z', 'm20 20-4-4'],
@@ -236,14 +247,16 @@ export function stepper({ value = 0, min = 0, max = Infinity, onChange, label = 
 }
 
 export function openDialog({ title, body, actions = [], wide = false, onClose }) {
+  const head = h('header', {});
   const dialog = h('dialog', { class: 'sheet' + (wide ? ' wide' : '') },
-    h('header', {}, h('h2', {}, title), h('button', { class: 'close', type: 'button', 'aria-label': 'Schließen', onclick: () => dialog.close() }, icon('close'))),
+    fill(head, h('h2', {}, title), h('button', { class: 'close', type: 'button', 'aria-label': 'Schließen', onclick: () => dialog.close() }, icon('close'))),
     h('div', { class: 'sheet-body' }, body),
     actions.length ? h('footer', {}, actions) : null);
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => { dialog.remove(); onClose?.(); });
   document.body.append(dialog);
   dialog.showModal();
+  attachSheet(dialog, head); // am Smartphone: fährt von unten herein und lässt sich am Kopf wegziehen
   return dialog;
 }
 
@@ -258,7 +271,7 @@ export function openReportDialog(item, after) {
   const dialog = openDialog({
     title: `${item.name} als defekt melden`,
     body: [
-      h('p', { class: 'muted' }, 'Die Verwaltung wird benachrichtigt und entscheidet, ob der Gegenstand aus dem Bestand entfernt wird.'),
+      h('p', { class: 'muted' }, 'Die Verwaltung wird benachrichtigt und entscheidet, ob der Artikel aus dem Bestand entfernt wird.'),
       limit > 1 ? field('Anzahl defekter Stücke', amount) : null,
       field('Beschreibung', note),
     ],
@@ -271,4 +284,51 @@ export function openReportDialog(item, after) {
       after?.();
     } }, 'Defekt melden')],
   });
+}
+
+// Auswahl als eigenes Blatt statt als Aufklappmenü des Browsers (dessen Liste ist am Rechner winzig und lässt sich
+// nicht gestalten): große Zeilen mit Zusatzangabe, bei vielen Einträgen mit Suche. Ersetzt in der ganzen App <select>
+// und verhält sich so: `value` lesen und setzen, nach der Wahl ein „change“-Ereignis (also `onchange` wie gewohnt),
+// `setOptions()` tauscht die Einträge. options: [{ value, label, meta, group, disabled }]; ein Eintrag mit value ''
+// steht für „alle“ oder „keine“. `label` benennt das Feld für Vorleseprogramme, wenn kein sichtbares Etikett davorsteht.
+export function picker({ title, label, placeholder = 'Bitte wählen', options = [], value = '', onChange, search, compact = false, ...attrs }) {
+  let current = value == null ? '' : String(value);
+  const text = h('span', { class: 'picker-text' });
+  const button = h('button', { ...attrs, class: 'picker' + (compact ? ' compact' : ''), type: 'button', 'aria-haspopup': 'dialog' }, text, icon('chevron', 18));
+  const sync = () => {
+    const chosen = options.find((option) => String(option.value) === current);
+    text.textContent = chosen ? chosen.label : placeholder;
+    text.classList.toggle('muted', !chosen);
+    if (label) button.setAttribute('aria-label', `${label}: ${text.textContent}`);
+  };
+  button.addEventListener('click', () => {
+    const list = h('div', { class: 'list picker-list' });
+    const choose = (option) => {
+      current = String(option.value); sync(); dialog.close();
+      onChange?.(current);
+      button.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const draw = (needle = '') => {
+      const words = needle.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const found = options.filter((option) => words.every((word) => `${option.label} ${option.meta ?? ''} ${option.group ?? ''}`.toLowerCase().includes(word)));
+      let group = null;
+      fill(list, found.length ? found.map((option) => {
+        const chosen = String(option.value) === current;
+        const head = option.group && option.group !== group ? h('div', { class: 'picker-group' }, option.group) : null;
+        group = option.group ?? null;
+        return [head, h('button', { class: 'row picker-row', type: 'button', disabled: Boolean(option.disabled), 'aria-pressed': String(chosen), onclick: () => choose(option) },
+          h('div', { class: 'row-main' }, h('div', { class: 'title' }, option.label), option.meta ? h('div', { class: 'row-meta' }, option.meta) : null),
+          chosen ? icon('check', 20) : null)];
+      }) : h('p', { class: 'muted', style: 'margin:1rem 0' }, 'Nichts gefunden.'));
+    };
+    const name = title ?? label ?? 'Auswählen';
+    const input = (search ?? options.length > 8) ? h('input', { type: 'search', class: 'picker-search', placeholder: 'Suchen', 'aria-label': `${name} durchsuchen`, oninput: () => draw(input.value) }) : null;
+    draw();
+    const dialog = openDialog({ title: name, body: [input, list] });
+    list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'center' });
+  });
+  Object.defineProperty(button, 'value', { get: () => current, set: (next) => { current = next == null ? '' : String(next); sync(); } });
+  button.setOptions = (next) => { options = next; sync(); };
+  sync();
+  return button;
 }

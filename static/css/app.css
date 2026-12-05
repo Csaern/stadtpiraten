@@ -354,12 +354,17 @@ dialog.sheet > footer .btn:not(.danger) { flex: 1; }
 /* ---------- Verwaltung ---------- */
 .table-wrap { overflow-x: auto; border-radius: var(--radius-lg); background: var(--surface); }
 table { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
-th, td { text-align: left; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+/* Tabellen der Verwaltung: Text bricht um, damit die Tabelle am Rechner ohne Blättern zur Seite passt */
+th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th, td.num, td .loc, td .tag { white-space: nowrap; }
 th { font-weight: 400; color: var(--muted); }
 tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-td.wrap { white-space: normal; min-width: 12rem; }
-td.actions .link + .link { margin-left: 1rem; }
+td .sub { display: block; font-size: 0.8125rem; color: var(--muted); }
+/* Aktionen einer Zeile als Icons in der ersten Spalte */
+td.tools { width: 1%; white-space: nowrap; padding: 0.25rem 0 0.25rem 0.5rem; }
+.tool { display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--muted); cursor: pointer; }
+.tool:active { background: var(--fill-strong); color: var(--ink); }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 2rem; align-items: start; }
 @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
 .plan { width: 100%; height: auto; display: block; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); touch-action: none; user-select: none; }
@@ -441,7 +446,7 @@ h2.section:first-child { margin-top: 0; }
 html[data-busy] #progress { opacity: 1; transition-delay: 0.15s; }
 @keyframes progress { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 /* Gesperrte Schaltflächen während einer Anfrage (die Sperre selbst sitzt in core.js) */
-html[data-busy] :is(.btn, .check, .stepper button, .seg button, .link, .crate, .close) { cursor: progress; }
+html[data-busy] :is(.btn, .check, .stepper button, .seg button, .link, .tool, .crate, .close) { cursor: progress; }
 html[data-busy] :is(.btn, .check, .stepper button):not(.toast .btn) { opacity: 0.55; transition: opacity 0.14s var(--ease) 0.15s; }
 #offline { padding: 0.5rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.9375rem; text-align: center; }
 .loading { padding-top: 12vh; text-align: center; }
@@ -452,6 +457,7 @@ html[data-busy] :is(.btn, .check, .stepper button):not(.toast .btn) { opacity: 0
 /* Hover nur mit Maus, damit auf dem Smartphone nichts hängen bleibt. Grün bleibt den markierten Kisten vorbehalten. */
 @media (hover: hover) {
   .nav > a:hover, .nav-more > button:hover, .back:hover, .link:hover, .close:hover { color: var(--ink); }
+  .tool:hover { background: var(--fill); color: var(--ink); }
   .nav-menu a:hover, .row-link:hover, .picker-row:hover:not(:disabled) { background: var(--hover); }
   .picker:hover { border-color: var(--muted); }
   .btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--surface)); }

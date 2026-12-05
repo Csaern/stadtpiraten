@@ -6,3 +6,11 @@ build/
 # Laufzeitdaten der App (Datenbank und Fotos)
 data/lager.db
 data/uploads/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Editor
+.idea/

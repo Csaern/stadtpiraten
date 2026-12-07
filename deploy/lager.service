@@ -9,9 +9,11 @@ User=lager
 Group=lager
 WorkingDirectory=/opt/lager/app
 EnvironmentFile=/etc/lager/lager.env
-# Adresse und Port stehen bewusst hier und nicht in lager.env: Die App lauscht nur auf dem Pi selbst.
+# Der Port (LAGER_PORT) steht nur in deploy/port.env im Repository. Die Datei wird nach lager.env gelesen und gewinnt.
+EnvironmentFile=/opt/lager/app/deploy/port.env
+# Die Adresse steht bewusst hier und nicht in lager.env: Die App lauscht nur auf dem Pi selbst.
 # Von außen erreichbar wird sie erst über einen Tunnel oder Proxy, der HTTPS davorsetzt.
-ExecStart=/opt/lager/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --log-level warning
+ExecStart=/opt/lager/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port ${LAGER_PORT} --log-level warning
 Restart=on-failure
 RestartSec=3
 

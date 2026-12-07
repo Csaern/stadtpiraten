@@ -1,7 +1,7 @@
 # Lager auf dem Raspberry Pi einrichten
 
 Für Raspberry Pi OS (64-Bit, Bookworm oder neuer). Die Befehle der Reihe nach kopieren; sie laufen als
-normaler Nutzer mit `sudo`. Am Ende läuft die App als Dienst auf `127.0.0.1:8000`, sichert sich täglich
+normaler Nutzer mit `sudo`. Am Ende läuft die App als Dienst auf `127.0.0.1:8010`, sichert sich täglich
 um 03:00 Uhr und holt sich neue Stände von `main` selbst.
 
 | Was | Wo |
@@ -76,7 +76,7 @@ sudo systemctl enable --now lager.service
 
 ```bash
 systemctl status lager.service --no-pager
-curl -s http://127.0.0.1:8000/api/health
+curl -s http://127.0.0.1:8010/api/health
 ```
 
 Erwartet wird `{"status":"ok","version":"…","database":{"ok":true,"schema_version":…}}`.
@@ -104,7 +104,7 @@ lässt `lager-update.timer` aus und startet Updates von Hand (siehe unten).
 
 Die App lauscht nur auf dem Pi selbst. Damit andere Geräte sie erreichen und sich anmelden können, gehört ein
 Tunnel oder Proxy mit HTTPS davor (z. B. Cloudflare Tunnel oder Tailscale Serve), der auf
-`http://127.0.0.1:8000` zeigt. Microsoft lässt als Umleitungs-URI ohne HTTPS nur `http://localhost` zu.
+`http://127.0.0.1:8010` zeigt. Microsoft lässt als Umleitungs-URI ohne HTTPS nur `http://localhost` zu.
 Das ist nicht Teil dieser Anleitung.
 
 ---
@@ -142,12 +142,16 @@ sudo -u lager mkdir -m 750 /opt/lager/data
 sudo -u lager cp "$B/lager.db" /opt/lager/data/lager.db
 sudo -u lager tar -xzf "$B/uploads.tar.gz" -C /opt/lager/data
 sudo systemctl start lager.service
-curl -s http://127.0.0.1:8000/api/health
+curl -s http://127.0.0.1:8010/api/health
 ```
 
 **Units geändert?** Die Skripte `backup.sh` und `update.sh` kommen mit jedem Update. Die Dateien
 `*.service`, `*.timer` und `lager.sudoers` liegen als Kopie im System; ändert sich eine davon im Repository,
 Schritt 5 wiederholen und danach `sudo systemctl restart lager.service`.
+
+**Anderer Port:** Der Port steht nur in `deploy/port.env` (`LAGER_PORT`, derzeit 8010); `lager.service` und
+`update.sh` lesen ihn von dort. Er wird im Repository geändert und kommt mit dem nächsten Update auf den Pi.
+Ein Tunnel oder Proxy davor muss auf denselben Port zeigen. Die `curl`-Befehle in dieser Anleitung nennen ihn fest.
 
 **Backup auf einen anderen Datenträger:** `BACKUP_DIR` in `/etc/lager/lager.env` auf den eingehängten
 Datenträger setzen; der Ordner muss dem Nutzer `lager` gehören. In der Voreinstellung liegen die Backups

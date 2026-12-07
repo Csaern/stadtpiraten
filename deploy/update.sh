@@ -16,7 +16,7 @@ main() {
   local app=${APP_DIR:-/opt/lager/app}
   local venv=${VENV_DIR:-/opt/lager/venv}
   local env_file=${ENV_FILE:-/etc/lager/lager.env}
-  local health_url=${HEALTH_URL:-http://127.0.0.1:8000/api/health}
+  local port_file=${PORT_FILE:-$app/deploy/port.env}
   local systemctl=${SYSTEMCTL:-sudo -n /usr/bin/systemctl}
   local service=lager.service
 
@@ -32,8 +32,15 @@ main() {
   say() { echo "update: $*"; }
   fail() { echo "update: $*" >&2; exit 1; }
   schema_of() { sqlite3 "$1" "SELECT version FROM schema_version;" 2>/dev/null || echo "?"; }
+  # Der Port steht nur in deploy/port.env (lager.service liest dieselbe Datei). Die Adresse wird bei jedem
+  # Aufruf neu gebildet, weil ein Update oder das Zurücksetzen den Port ändern kann.
+  health_url() {
+    if [ -n "${HEALTH_URL:-}" ]; then echo "$HEALTH_URL"; return; fi
+    echo "http://127.0.0.1:$(sed -n 's/^LAGER_PORT=//p' "$port_file" | tail -n 1)/api/health"
+  }
   healthy() {
-    local try
+    local try health_url
+    health_url=$(health_url)
     for try in $(seq 1 30); do
       curl --fail --silent --max-time 5 "$health_url" >/dev/null 2>&1 && return 0
       sleep 1
@@ -78,7 +85,7 @@ main() {
   if ! git merge --quiet --ff-only "$new"; then problem="git konnte den neuen Stand nicht übernehmen"
   elif ! install_requirements; then problem="pip install ist gescheitert"
   elif ! $systemctl start "$service"; then problem="der Dienst startet nicht"
-  elif ! healthy; then problem="$health_url antwortet nicht mit 200"
+  elif ! healthy; then problem="$(health_url) antwortet nicht mit 200"
   fi
 
   if [ -z "$problem" ]; then

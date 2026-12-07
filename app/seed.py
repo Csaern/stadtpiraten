@@ -1,13 +1,9 @@
-"""Beispieldaten für den lokalen Test. Läuft nur, wenn die Datenbank leer ist."""
-from .auth import hash_password
+"""Beispieldaten für den lokalen Test. Nur mit LAGER_SEED_DEMO=1 und nur, wenn das Lager leer ist."""
 from .db import AREAS, connect
 
-# Testzugänge für den Prototyp (Name, Benutzername, Passwort, Rolle)
-DEMO_USERS = [
-    ("Administrator", "admin", "admin", "admin"),
-    ("Anna", "anna", "anna", "user"),
-    ("Ben", "ben", "ben", "user"),
-]
+# Beispielpersonen ohne Microsoft-Konto (oid bleibt leer): Sie können sich nicht anmelden und zeigen nur,
+# wie Teams und „Entnommen“ aussehen. Die Tests melden sie über eine direkt angelegte Sitzung an.
+DEMO_USERS = ["Administrator", "Anna", "Ben"]
 
 # 12 Regale in 3 Gängen, jeweils Kisten pro Reihe (unten, Mitte, oben)
 SHELF_LEVELS = [
@@ -63,15 +59,12 @@ WORKSHOP_SHELVES = [("M", 1.8, 0.6, 0, 3.0, (3, 3, 3)), ("N", 5.4, 2.5, 90, 1.5,
 
 def seed_if_empty() -> None:
     db = connect()
-    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+    # Wer sich vor dem Anlegen schon angemeldet hat, steht bereits in users; das Lager ist trotzdem leer
+    if any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in ("rooms", "items", "teams")):
         db.close()
         return
 
-    for name, username, password, role in DEMO_USERS:
-        db.execute(
-            "INSERT INTO users (name, username, password_hash, role) VALUES (?, ?, ?, ?)",
-            (name, username, hash_password(password), role),
-        )
+    users = {name: db.execute("INSERT INTO users (name) VALUES (?)", (name,)).lastrowid for name in DEMO_USERS}
 
     main_room = db.execute("INSERT INTO rooms (name, width, depth) VALUES ('Lager', 12, 9)").lastrowid
     workshop = db.execute("INSERT INTO rooms (name, width, depth) VALUES ('Werkstatt', 6, 5)").lastrowid
@@ -111,12 +104,11 @@ def seed_if_empty() -> None:
 
     # Teams: Administration darf alles, Anna hat alle Räume und pflegt Artikel und Lager,
     # Ben sieht nur die Werkstatt und dort nur Werkzeug und Verbrauchsmaterial
-    users = {row["username"]: row["id"] for row in db.execute("SELECT id, username FROM users")}
     for name, all_rooms, rooms, all_categories, prefixes, areas, members in [
-        ("Administration", 1, [], 1, [], AREAS, ["admin"]),
-        ("Alle Räume", 1, [], 1, [], (), ["anna"]),
-        ("Lagerpflege", 1, [], 1, [], ("artikel", "lager"), ["anna"]),
-        ("Werkstatt", 0, [workshop], 0, ["WZ", "VB"], (), ["ben"]),
+        ("Administration", 1, [], 1, [], AREAS, ["Administrator"]),
+        ("Alle Räume", 1, [], 1, [], (), ["Anna"]),
+        ("Lagerpflege", 1, [], 1, [], ("artikel", "lager"), ["Anna"]),
+        ("Werkstatt", 0, [workshop], 0, ["WZ", "VB"], (), ["Ben"]),
     ]:
         team_id = db.execute("INSERT INTO teams (name, all_rooms, all_categories) VALUES (?, ?, ?)",
                              (name, all_rooms, all_categories)).lastrowid
@@ -126,9 +118,9 @@ def seed_if_empty() -> None:
         db.executemany("INSERT INTO team_members VALUES (?, ?)", [(team_id, users[member]) for member in members])
 
     # Damit beim ersten Start schon etwas "bei jemandem" ist
-    db.execute("INSERT INTO holdings VALUES (?, ?, 1)", (item_ids["Beamer"], users["anna"]))
-    db.execute("INSERT INTO holdings VALUES (?, ?, 2)", (item_ids["Mehrfachsteckdose"], users["ben"]))
-    db.execute("INSERT INTO holdings VALUES (?, ?, 1)", (item_ids["Lötstation"], users["anna"]))
+    db.execute("INSERT INTO holdings VALUES (?, ?, 1)", (item_ids["Beamer"], users["Anna"]))
+    db.execute("INSERT INTO holdings VALUES (?, ?, 2)", (item_ids["Mehrfachsteckdose"], users["Ben"]))
+    db.execute("INSERT INTO holdings VALUES (?, ?, 1)", (item_ids["Lötstation"], users["Anna"]))
 
     db.commit()
     db.close()

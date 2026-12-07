@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import db as database  # noqa: E402
 from app import main  # noqa: E402
+from app.auth import COOKIE, create_session  # noqa: E402
 from app.seed import seed_if_empty  # noqa: E402
 
 
@@ -28,27 +29,32 @@ def fresh_database():
     yield
 
 
-def login(username):
-    """Angemeldeter Client; in den Beispieldaten ist das Passwort gleich dem Benutzernamen."""
+def login(name):
+    """Angemeldeter Client für eine Beispielperson. Die Anmeldung läuft sonst über Microsoft
+    (test_anmeldung.py); hier wird die Sitzung direkt angelegt."""
+    conn = database.connect()
+    user = conn.execute("SELECT id FROM users WHERE name = ?", (name,)).fetchone()
+    token = create_session(conn, user["id"])
+    conn.commit()
+    conn.close()
     client = TestClient(main.app)
-    answer = client.post("/api/login", json={"username": username, "password": username})
-    assert answer.status_code == 200, answer.text
+    client.cookies.set(COOKIE, token)
     return client
 
 
 @pytest.fixture
 def admin():
-    return login("admin")
+    return login("Administrator")
 
 
 @pytest.fixture
 def anna():
-    return login("anna")
+    return login("Anna")
 
 
 @pytest.fixture
 def ben():
-    return login("ben")
+    return login("Ben")
 
 
 class Lager:
@@ -64,12 +70,13 @@ class Lager:
     def item(self, name):
         return next(item for item in self.state["items"] if item["name"] == name)
 
-    def user(self, username):
-        return next(user for user in self.state["users"] if user["username"] == username)
+    def user(self, name):
+        """Beispielperson nach Namensanfang: "admin" ist „Administrator“, "anna" ist „Anna“."""
+        return next(user for user in self.state["users"] if user["name"].lower().startswith(name))
 
-    def held(self, name, username):
+    def held(self, name, person):
         """Menge, die eine Person von einem Artikel hat (0, wenn nichts)."""
-        item_id, user_id = self.item(name)["id"], self.user(username)["id"]
+        item_id, user_id = self.item(name)["id"], self.user(person)["id"]
         return sum(entry["quantity"] for entry in self.state["holdings"]
                    if entry["item_id"] == item_id and entry["user_id"] == user_id)
 

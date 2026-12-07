@@ -1,6 +1,8 @@
 """Lagerverwaltung mit Ausleihe: API und Auslieferung der Web-App."""
 import csv
+import html
 import io
+import os
 import secrets
 import math
 import sqlite3
@@ -8,15 +10,18 @@ from collections import OrderedDict
 from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .auth import COOKIE, create_session, current_user, hash_password, permissions, require_area, verify_password
+from . import oidc
+from .auth import COOKIE, SESSION_DAYS, create_session, current_user, permissions, require_area, sign_in
 from .db import AREAS, BASE_DIR, UPLOAD_DIR, get_db, init_db
 from .seed import seed_if_empty
 
 init_db()
-seed_if_empty()
+if os.environ.get("LAGER_SEED_DEMO") == "1":
+    seed_if_empty()
 
 app = FastAPI(title="Lager", docs_url=None, redoc_url=None)
 
@@ -42,8 +47,7 @@ replayed = OrderedDict()
 @app.middleware("http")
 async def no_double_booking(request: Request, call_next):
     request_id = request.headers.get("x-request-id")
-    if not request_id or request.method in ("GET", "HEAD") or not request.url.path.startswith("/api/") \
-            or request.url.path in ("/api/login", "/api/logout"):
+    if not request_id or request.method in ("GET", "HEAD") or not request.url.path.startswith("/api/"):
         return await call_next(request)
     key = (request.cookies.get(COOKIE, ""), request.method, request.url.path, request_id)
     if key in replayed:
@@ -170,30 +174,69 @@ def reduce_holding(db, item_id: int, user_id: int, quantity: int) -> int:
 
 # ---------- Anmeldung ----------
 
-class LoginIn(BaseModel):
-    username: str
-    password: str
+LOGIN_COOKIE = "lager_login"  # state, nonce und PKCE-Geheimnis eines laufenden Anmeldeversuchs (10 Minuten)
 
 
-@app.post("/api/login")
-def login(body: LoginIn, response: Response, db=Depends(get_db)):
-    user = db.execute(
-        "SELECT * FROM users WHERE username = ?", (body.username.strip().lower(),)
-    ).fetchone()
-    if user is None or not verify_password(body.password, user["password_hash"]):
-        raise HTTPException(401, "Benutzername oder Passwort stimmt nicht")
-    token = create_session(db, user["id"])
+def login_failed(message: str, status: int = 400) -> HTMLResponse:
+    """Kleine Seite für Fehler bei der Anmeldung; die Web-App selbst ist hier noch nicht geladen."""
+    answer = HTMLResponse(
+        '<!doctype html><html lang="de"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Lager</title>'
+        '<link rel="stylesheet" href="/css/app.css"></head><body><div class="login">'
+        f'<h1>Anmeldung nicht möglich</h1><p>{html.escape(message)}</p>'
+        '<p><a class="btn block" href="/auth/login">Erneut versuchen</a></p></div></body></html>',
+        status_code=status,
+    )
+    answer.delete_cookie(LOGIN_COOKIE, path="/auth")
+    return answer
+
+
+@app.get("/auth/login")
+def auth_login():
+    if not oidc.configured():
+        return login_failed("Die Anmeldung über Microsoft ist auf diesem Server noch nicht eingerichtet "
+                            "(LAGER_TENANT_ID, LAGER_CLIENT_ID, LAGER_CLIENT_SECRET, LAGER_BASE_URL).", 503)
+    login = oidc.new_login()
+    answer = RedirectResponse(oidc.authorize_url(login), status_code=302)
+    answer.set_cookie(LOGIN_COOKIE, ".".join((login["state"], login["nonce"], login["verifier"])), path="/auth",
+                      httponly=True, samesite="lax", secure=oidc.secure_cookies(), max_age=600)
+    return answer
+
+
+@app.get("/auth/callback")
+def auth_callback(request: Request, code: str = "", state: str = "", error: str = "", db=Depends(get_db)):
+    if not oidc.configured():
+        return login_failed("Die Anmeldung über Microsoft ist auf diesem Server noch nicht eingerichtet.", 503)
+    parts = request.cookies.get(LOGIN_COOKIE, "").split(".")
+    if len(parts) != 3 or not state or not secrets.compare_digest(parts[0], state):
+        return login_failed("Die Anmeldung ist abgelaufen oder wurde in einem anderen Fenster begonnen.")
+    if error or not code:
+        return login_failed("Microsoft hat die Anmeldung abgebrochen." if error != "access_denied"
+                            else "Die Anmeldung wurde abgelehnt oder abgebrochen.")
+    try:
+        claims = oidc.fetch_claims(code, {"state": parts[0], "nonce": parts[1], "verifier": parts[2]})
+    except oidc.LoginError as problem:
+        return login_failed(str(problem))
+    user_id = sign_in(db, claims)
+    db.execute("DELETE FROM sessions WHERE token = ?", (request.cookies.get(COOKIE, ""),))
+    token = create_session(db, user_id)
     db.commit()
-    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
-    return {"ok": True}
+    answer = RedirectResponse("/", status_code=302)
+    answer.delete_cookie(LOGIN_COOKIE, path="/auth")
+    answer.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=oidc.secure_cookies(),
+                      max_age=60 * 60 * 24 * SESSION_DAYS)
+    return answer
 
 
-@app.post("/api/logout")
-def logout(request: Request, response: Response, db=Depends(get_db)):
+@app.get("/auth/logout")
+def auth_logout(request: Request, db=Depends(get_db)):
+    """Beendet die Sitzung in der App. Bei Microsoft bleibt die Person angemeldet; beim nächsten Anmelden
+    fragt Microsoft nach dem Konto (prompt=select_account)."""
     db.execute("DELETE FROM sessions WHERE token = ?", (request.cookies.get(COOKIE, ""),))
     db.commit()
-    response.delete_cookie(COOKIE)
-    return {"ok": True}
+    answer = RedirectResponse("/", status_code=302)
+    answer.delete_cookie(COOKIE)
+    return answer
 
 
 # ---------- Gesamter Stand für die Oberfläche ----------
@@ -234,7 +277,7 @@ def state(user=Depends(current_user), db=Depends(get_db)):
     }
     # Personenliste auch für „Entnommen“, damit dort Gegenstände zugewiesen werden können
     if perms["areas"] & {"nutzer", "entnommen"}:
-        data["users"] = rows(db, "SELECT id, name, username FROM users ORDER BY name COLLATE NOCASE")
+        data["users"] = rows(db, "SELECT id, name, email, role FROM users ORDER BY name COLLATE NOCASE")
     if "nutzer" in perms["areas"]:
         for entry in data["users"]:
             entry["team_ids"] = [row[0] for row in db.execute("SELECT team_id FROM team_members WHERE user_id = ?", (entry["id"],))]
@@ -908,18 +951,15 @@ def delete_shelf(shelf_id: int, admin=Depends(require_area("lager")), db=Depends
 
 # ---------- Verwaltung: Nutzer ----------
 
-class UserIn(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    username: str = Field(min_length=1, max_length=40)
-    password: str = Field(default="", max_length=200)
-    team_ids: List[int] = []
-
+# Personen entstehen bei der ersten Anmeldung über Microsoft und werden hier nicht bearbeitet;
+# die Liste kommt mit GET /api/state. Verwaltet werden nur die Teams.
 
 def ensure_user_admin(db):
-    """Damit sich niemand aussperrt: mindestens eine Person muss Nutzer und Teams verwalten dürfen."""
+    """Damit sich niemand aussperrt: mindestens eine Person muss Personen und Teams verwalten dürfen,
+    über ein Team oder als Administrator aus Entra ID."""
     left = db.execute(
-        "SELECT COUNT(DISTINCT m.user_id) FROM team_members m JOIN team_areas a ON a.team_id = m.team_id "
-        "WHERE a.area = 'nutzer'"
+        "SELECT (SELECT COUNT(*) FROM team_members m JOIN team_areas a ON a.team_id = m.team_id WHERE a.area = 'nutzer')"
+        " + (SELECT COUNT(*) FROM users WHERE role = 'admin')"
     ).fetchone()[0]
     if not left:
         raise HTTPException(409, "Mindestens eine Person muss in einem Team mit dem Recht „Personen und Teams“ bleiben")
@@ -929,64 +969,6 @@ def existing_ids(db, table, ids):
     if not ids:
         return []
     return [row[0] for row in db.execute(f"SELECT id FROM {table} WHERE id IN ({','.join('?' * len(ids))})", ids)]
-
-
-def set_user_teams(db, user_id, team_ids):
-    db.execute("DELETE FROM team_members WHERE user_id = ?", (user_id,))
-    db.executemany("INSERT INTO team_members (team_id, user_id) VALUES (?, ?)",
-                   [(team_id, user_id) for team_id in existing_ids(db, "teams", team_ids)])
-
-
-@app.post("/api/users")
-def create_user(body: UserIn, admin=Depends(require_area("nutzer")), db=Depends(get_db)):
-    if len(body.password) < 4:
-        raise HTTPException(400, "Das Passwort braucht mindestens 4 Zeichen")
-    try:
-        user_id = db.execute(
-            "INSERT INTO users (name, username, password_hash, role) VALUES (?, ?, ?, 'user')",
-            (body.name.strip(), body.username.strip().lower(), hash_password(body.password)),
-        ).lastrowid
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "Dieser Benutzername ist schon vergeben")
-    set_user_teams(db, user_id, body.team_ids)
-    db.commit()
-    return {"id": user_id}
-
-
-@app.put("/api/users/{user_id}")
-def update_user(user_id: int, body: UserIn, admin=Depends(require_area("nutzer")), db=Depends(get_db)):
-    try:
-        db.execute(
-            "UPDATE users SET name = ?, username = ? WHERE id = ?",
-            (body.name.strip(), body.username.strip().lower(), user_id),
-        )
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "Dieser Benutzername ist schon vergeben")
-    if body.password:
-        if len(body.password) < 4:
-            raise HTTPException(400, "Das Passwort braucht mindestens 4 Zeichen")
-        db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(body.password), user_id))
-    set_user_teams(db, user_id, body.team_ids)
-    ensure_user_admin(db)
-    db.commit()
-    return {"id": user_id}
-
-
-@app.delete("/api/users/{user_id}")
-def delete_user(user_id: int, admin=Depends(require_area("nutzer")), db=Depends(get_db)):
-    if user_id == admin["id"]:
-        raise HTTPException(409, "Du kannst dich nicht selbst löschen")
-    held = db.execute(
-        "SELECT COALESCE(SUM(h.quantity), 0) FROM holdings h JOIN items i ON i.id = h.item_id "
-        "WHERE h.user_id = ? AND i.kind = 'normal'",
-        (user_id,),
-    ).fetchone()[0]
-    if held:
-        raise HTTPException(409, f"Diese Person hat noch {held} Artikel. Bitte zuerst zurückgeben lassen.")
-    db.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    ensure_user_admin(db)
-    db.commit()
-    return {"ok": True}
 
 
 class TeamIn(BaseModel):
@@ -1050,5 +1032,13 @@ def delete_team(team_id: int, admin=Depends(require_area("nutzer")), db=Depends(
 
 # ---------- Fotos und Web-App ----------
 
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+@app.get("/uploads/{name}")
+def upload(name: str, user=Depends(current_user)):
+    """Fotos nur für angemeldete Personen."""
+    path = UPLOAD_DIR / name
+    if path.parent != UPLOAD_DIR or not path.is_file():
+        raise HTTPException(404, "Foto nicht gefunden")
+    return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
+
+
 app.mount("/", StaticFiles(directory=BASE_DIR / "static", html=True), name="static")

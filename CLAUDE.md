@@ -1,17 +1,19 @@
 # Lager – Prototyp (Stand v0.3)
 
-Webbasierte Lagerverwaltung mit Ausleihe für einen Lagerraum mit 12–15 Regalen. Nutzer merken sich Artikel vor, entnehmen sie im Lager mithilfe einer Raumansicht und geben sie zurück. Was jemand darf, bestimmen Teams: Raumzugriff, Kategoriezugriff und Verwaltungsbereiche (Artikel, Räume, Nutzer usw.). Der Prototyp läuft lokal; Ziel ist der Betrieb auf einem Raspberry Pi 4 mit Microsoft-Anmeldung.
+Webbasierte Lagerverwaltung mit Ausleihe für einen Lagerraum mit 12–15 Regalen. Nutzer merken sich Artikel vor, entnehmen sie im Lager mithilfe einer Raumansicht und geben sie zurück. Was jemand darf, bestimmen Teams: Raumzugriff, Kategoriezugriff und Verwaltungsbereiche (Artikel, Räume, Nutzer usw.). Angemeldet wird über Microsoft Entra ID. Der Prototyp läuft lokal; Ziel ist der Betrieb auf einem Raspberry Pi 4.
 
 ## Starten
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env                                 # Werte der App-Registrierung eintragen
 python run.py                                        # http://localhost:8000
 ```
 
-- Umgebungsvariablen: `LAGER_HOST` (Standard 127.0.0.1), `LAGER_PORT` (8000), `LAGER_DATA` (Datenverzeichnis, Standard `./data`).
-- Beim ersten Start legt `app/seed.py` Beispieldaten und Testzugänge an. `data/` löschen setzt alles zurück.
+- Umgebungsvariablen: `LAGER_HOST` (Standard 127.0.0.1), `LAGER_PORT` (8000), `LAGER_DATA` (Datenverzeichnis, Standard `./data`), für die Anmeldung `LAGER_TENANT_ID`, `LAGER_CLIENT_ID`, `LAGER_CLIENT_SECRET`, `LAGER_BASE_URL` und `LAGER_SEED_DEMO`. `run.py` liest sie lokal aus `.env` (`app/env.py`; steht in `.gitignore`, Vorlage `.env.example`); was schon in der Umgebung gesetzt ist, gewinnt. Geheimnisse stehen nie im Code oder in Git.
+- Ohne die vier Anmelde-Variablen startet die App, aber niemand kann sich anmelden (`/auth/login` antwortet mit 503 und einem Hinweis).
+- Beispieldaten legt `app/seed.py` nur mit `LAGER_SEED_DEMO=1` an und nur, solange es weder Räume noch Artikel noch Teams gibt. Die Beispielpersonen (Administrator, Anna, Ben) haben kein Microsoft-Konto und können sich nicht anmelden. `data/` löschen setzt alles zurück.
 - Kein Build-Schritt.
 
 ## Tests
@@ -21,25 +23,28 @@ pip install -r requirements-dev.txt   # pytest und httpx, nur für die Entwicklu
 python -m pytest                      # rund 20 Sekunden
 ```
 
-- `tests/` prüft den Server über die API (`TestClient`), nicht einzelne interne Funktionen: Entnehmen, Zurückgeben, Zuweisen und Merkliste (`test_ausleihe.py`), Rechte der Teams (`test_rechte.py`), Regalplätze (`test_regale.py`), Schutz vor doppelter Buchung (`test_wiederholung.py`).
-- `tests/conftest.py` setzt `LAGER_DATA` auf einen eigenen Ordner, bevor `app` importiert wird, und legt vor jedem Test die Beispieldaten aus `app/seed.py` neu an. `data/lager.db` wird nie angefasst. Die Tests hängen an den Beispieldaten (Hammer 4 Stück, Gewebeband 9 Rollen, Ben nur Werkstatt); wer `seed.py` ändert, muss sie mitziehen.
+- `tests/` prüft den Server über die API (`TestClient`), nicht einzelne interne Funktionen: Entnehmen, Zurückgeben, Zuweisen und Merkliste (`test_ausleihe.py`), Rechte der Teams (`test_rechte.py`), Regalplätze (`test_regale.py`), Schutz vor doppelter Buchung (`test_wiederholung.py`), Anmeldung über Microsoft, Rolle und Fotos (`test_anmeldung.py`), Migrationen (`test_migrationen.py`).
+- `tests/conftest.py` setzt `LAGER_DATA` auf einen eigenen Ordner, bevor `app` importiert wird, und legt vor jedem Test die Beispieldaten aus `app/seed.py` neu an. `data/lager.db` wird nie angefasst. Die Tests hängen an den Beispieldaten (Hammer 4 Stück, Gewebeband 9 Rollen, Ben nur Werkstatt); wer `seed.py` ändert, muss sie mitziehen. Die Fixtures `admin`, `anna` und `ben` legen die Sitzung direkt in der Datenbank an (`login()`), ohne Microsoft. `test_anmeldung.py` geht den Weg über `/auth/login` und `/auth/callback`; ersetzt sind dort nur der Token-Endpunkt (`oidc.exchange_code`) und der Schlüssel (`oidc.signing_key`), das Token prüft die App wie im Betrieb.
 - Für das Frontend gibt es noch keine Tests.
 - Nach Änderungen an `app/` die Tests laufen lassen; neue Buchungs- oder Rechteregeln bekommen einen Test.
 
 ## Technik
 
-- **Backend:** Python, FastAPI, SQLite über das Standardmodul `sqlite3` (kein ORM). Abhängigkeiten nur `fastapi` und `uvicorn`.
+- **Backend:** Python, FastAPI, SQLite über das Standardmodul `sqlite3` (kein ORM). Abhängigkeiten nur `fastapi`, `uvicorn` und `PyJWT[crypto]` (prüft die Unterschrift des ID-Tokens); Anfragen an Microsoft laufen über `urllib` aus der Standardbibliothek.
 - **Frontend:** Vanilla JavaScript als ES-Module, ohne Framework und ohne Bundler. Three.js und die Schrift Atkinson Hyperlegible liegen lokal in `static/vendor/`.
 - **Daten:** `data/lager.db` und `data/uploads/` (Fotos). Nicht in Git.
 
 ## Aufbau
 
 ```
-app/main.py    alle API-Routen, liefert auch static/ aus
-app/db.py      Schema, Verbindung, get_db()
-app/auth.py    Passwort-Hash, Sitzungs-Cookie, current_user(), permissions(), require_area()
-app/seed.py    Beispieldaten
-static/js/app.js         Anmeldung, Navigation mit Icons und „Mehr“, Routing über location.hash, VERSION
+app/main.py    alle API-Routen, die Routen /auth/login, /auth/callback und /auth/logout, liefert auch static/ und /uploads aus
+app/db.py      Verbindung, get_db(), Migrationen (run_migrations(), upgrade_legacy())
+app/migrations/  nummerierte SQL-Dateien: 001_grundschema.sql, 002_entra_anmeldung.sql
+app/oidc.py    Microsoft Entra ID: Einstellungen, Adresse zur Anmeldung, Tausch des Codes, Prüfung des ID-Tokens
+app/env.py     liest .env ein (load_env())
+app/auth.py    Person aus dem ID-Token (sign_in()), Sitzung, current_user(), permissions(), require_area()
+app/seed.py    Beispieldaten (nur mit LAGER_SEED_DEMO=1)
+static/js/app.js         Anmeldeseite mit Link zu Microsoft, Navigation mit Icons und „Mehr“, Routing über location.hash, VERSION
 static/js/start.js       Startseite (Entnehmen, Zuweisen, eingeklappt Bei mir, Merkliste und Wegweiser in die Verwaltung)
 static/js/motion.js      Feder (`spring()`), Wurfweite, weicher Anschlag und das wegziehbare Blatt (`attachSheet()`)
 static/js/core.js        Zustand S, api(), reload(), attempt() mit „Erneut versuchen“, Ladeanzeige und Sperre, Offline-Hinweis, h()/fill()/svg(), Dialog, Mengenwähler
@@ -59,19 +64,20 @@ static/js/admin/raum-plan.js    Grundriss (`drawPlan()`): Regale und Wände zieh
 static/js/admin/raum-panel.js   Panel zum gewählten Regal oder zur Wand (`drawPanel()`): Reihen, Kisten, drehen, duplizieren, entfernen
 static/js/admin/raum-dialoge.js Dialoge „Raum bearbeiten/anlegen“ (`openRoomForm()`) und Inhalt einer Kiste (`openBoxContent()`)
 static/js/admin/raum-modell.js  Grenzwerte (`SHELF`, `WALL`), Nutzlasten für die API, Nachbarregale, nächster Regalname
-static/js/admin/personen.js   Personen und Teams
+static/js/admin/personen.js   Personen (nur Übersicht) und Teams
 ```
 
 ## Datenmodell
 
-- `users`, `sessions`. Die Spalte `users.role` stammt aus v0.3 und wird nicht mehr ausgewertet.
-- `teams` (name, all_rooms, all_categories) mit `team_members`, `team_areas` (meldungen, entnommen, artikel, lager, nutzer), `team_rooms`, `team_categories`. Ältere Datenbanken bekommen in `migrate()` die Teams „Administration“ (alle Rechte, bisherige Admins) und „Alle“ (übrige Nutzer).
-- `rooms` (name, width, depth in Metern). Jeder Raum hat ein eigenes Inventar. Ältere Datenbanken mit der Tabelle `room` werden in `migrate()` zu einem Raum „Lager“.
+- **Migrationen:** Das Schema steht in `app/migrations/NNN_name.sql`. Die Tabelle `schema_version` (eine Zeile, `version`) merkt sich die Nummer der letzten ausgeführten Datei; `init_db()` führt beim Start alle neueren der Reihe nach aus (`run_migrations()` in `db.py`). Jede Datei läuft in einer eigenen Transaktion und enthält selbst kein `BEGIN`/`COMMIT`; scheitert sie, bleibt der Stand davor und die App startet nicht. Währenddessen ist die Fremdschlüsselprüfung aus, damit sich Tabellen neu anlegen lassen (`CREATE …_new`, kopieren, `DROP`, `RENAME`), ohne dass abhängige Zeilen mitgelöscht werden; vor dem Commit läuft `PRAGMA foreign_key_check`. Schemaänderungen kommen nur noch als neue Datei mit der nächsten Nummer, ausgelieferte Dateien werden nicht mehr geändert. Datenbanken von vor den Migrationen (bis v0.6) zieht `upgrade_legacy()` einmalig zusammen mit 001 nach.
+- `users` (oid, name, email, role), `sessions`. `oid` ist die unveränderliche Microsoft-Objekt-ID (eindeutig; NULL bei Personen aus der Zeit vor Microsoft und bei Beispielpersonen, die sich nicht anmelden können). Name, E-Mail und `role` (`admin` | `user`) werden bei jeder Anmeldung aus dem ID-Token überschrieben. Sitzungen gelten 30 Tage (`SESSION_DAYS`).
+- `teams` (name, all_rooms, all_categories) mit `team_members`, `team_areas` (meldungen, entnommen, artikel, lager, nutzer), `team_rooms`, `team_categories`. Ältere Datenbanken bekommen in `upgrade_legacy()` die Teams „Administration“ (alle Rechte, bisherige Admins) und „Alle“ (übrige Nutzer).
+- `rooms` (name, width, depth in Metern). Jeder Raum hat ein eigenes Inventar. Ältere Datenbanken mit der Tabelle `room` werden in `upgrade_legacy()` zu einem Raum „Lager“.
 - `walls` (room_id, x1, z1, x2, z2, transparent). Transparente Wände werden in 3D als Glas gezeichnet, schreiben keine Tiefe und blockieren keine Klicks; feste Wände schon.
 - `shelves` (room_id, name, x, z = Mittelpunkt, rotation in Grad im Uhrzeigersinn von oben, width = Länge 0,5–8 m). Regalnamen sind raumübergreifend eindeutig, damit `A-1-3` eindeutig bleibt.
-- `boxes` (shelf_id, level 1–8 mit 1 = unten, slot 1–20). Die Zahl der Reihen ergibt sich aus den Kisten (`levelsOf()` in `core.js`). Ältere Datenbanken mit CHECK 1–3 werden in `migrate()` umgebaut, die Kisten-IDs bleiben. Kistennummer wird berechnet: `Regal-Reihe-Kiste`, z. B. `A-1-3`.
+- `boxes` (shelf_id, level 1–8 mit 1 = unten, slot 1–20). Die Zahl der Reihen ergibt sich aus den Kisten (`levelsOf()` in `core.js`). Ältere Datenbanken mit CHECK 1–3 werden in `upgrade_legacy()` umgebaut, die Kisten-IDs bleiben. Kistennummer wird berechnet: `Regal-Reihe-Kiste`, z. B. `A-1-3`.
 - `categories` (name, eindeutig ohne Groß-/Kleinschreibung)
-- `items` (kind: `normal` | `consumable`, quantity, min_stock, assign_only, photo, box_id, category_id, room_id). `assign_only` = nur zuweisbar: `can_borrow()` gilt dann nur mit dem Bereich „entnommen“ (Team-Freigaben für Raum und Kategorie zählen dabei nicht), alle anderen sehen den Artikel nicht im Bestand. Beim Raussuchen wählt man in der Kiste je Stück eine Person (`assignees` in `pick.js`, nur im Frontend); `POST /api/checkout` bucht die Stücke über `user_ids` auf diese Personen statt auf sich selbst. `POST /api/assign` geht weiterhin. Mit Kiste bestimmt die Kiste den Raum (Server setzt `room_id`), ohne Kiste gilt der gewählte Raum. Holdings haben keinen eigenen Raum, er kommt über den Artikel. Höchstens eine Kategorie je Artikel; wird sie gelöscht, steht der Artikel unter „Ohne Kategorie“. Neue Spalten werden in `init_db()` per `ALTER TABLE` nachgezogen. Ein Artikel liegt vollständig in einer Kiste; eine Kiste kann mehrere Artikel enthalten.
+- `items` (kind: `normal` | `consumable`, quantity, min_stock, assign_only, photo, box_id, category_id, room_id). `assign_only` = nur zuweisbar: `can_borrow()` gilt dann nur mit dem Bereich „entnommen“ (Team-Freigaben für Raum und Kategorie zählen dabei nicht), alle anderen sehen den Artikel nicht im Bestand. Beim Raussuchen wählt man in der Kiste je Stück eine Person (`assignees` in `pick.js`, nur im Frontend); `POST /api/checkout` bucht die Stücke über `user_ids` auf diese Personen statt auf sich selbst. `POST /api/assign` geht weiterhin. Mit Kiste bestimmt die Kiste den Raum (Server setzt `room_id`), ohne Kiste gilt der gewählte Raum. Holdings haben keinen eigenen Raum, er kommt über den Artikel. Höchstens eine Kategorie je Artikel; wird sie gelöscht, steht der Artikel unter „Ohne Kategorie“. Neue Spalten kommen über eine Migration. Ein Artikel liegt vollständig in einer Kiste; eine Kiste kann mehrere Artikel enthalten.
 - `holdings` (item_id, user_id, quantity) = currentHolder
 - `wishlist` (user_id, item_id, quantity, picked) = Merkliste; `picked` ist die im Lager abgehakte Menge, NULL = offen
 - `reports` (Schadensmeldungen)
@@ -80,7 +86,10 @@ static/js/admin/personen.js   Personen und Teams
 
 ## Abläufe und fachliche Entscheidungen
 
-- **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
+- **Anmeldung** (OpenID Connect, Authorization Code Flow mit PKCE, `app/oidc.py`): Die Anmeldeseite hat nur den Link „Mit Microsoft anmelden“. `/auth/login` legt `state`, `nonce` und das PKCE-Geheimnis für 10 Minuten im Cookie `lager_login` ab und leitet zu Microsoft; die Umleitungs-URI ist `LAGER_BASE_URL` + `/auth/callback`. `/auth/callback` vergleicht `state`, tauscht den Code am Token-Endpunkt und prüft das ID-Token (Unterschrift über die Schlüssel des Mandanten, Aussteller = unser Mandant, Empfänger = unsere Client-ID, Ablauf, `nonce`). `sign_in()` in `auth.py` legt die Person beim ersten Mal an und führt sie über den Claim `oid`; danach wird das Sitzungs-Cookie `lager_sid` gesetzt (`httponly`, `samesite=lax`, `secure`, sobald `LAGER_BASE_URL` mit https beginnt). Fehler zeigt der Server als kleine Seite mit „Erneut versuchen“, Einzelheiten stehen nur im Protokoll. `/auth/logout` löscht die Sitzung in der App; bei Microsoft bleibt die Person angemeldet, deshalb fragt die Anmeldung jedes Mal nach dem Konto (`prompt=select_account`). `LAGER_TENANT_ID` muss die GUID des Mandanten sein (ein Mandant, nicht `common`).
+- **Rolle:** Enthält der Claim `roles` den Wert `admin` (App-Rolle in Entra ID), ist die Person Administrator: `permissions()` gibt ihr alle Bereiche, Räume und Kategorien, auch ohne Team. Alle anderen sind Nutzer und bekommen ihre Rechte nur aus Teams; wer neu ist, hat kein Team und sieht nichts, bis ein Administrator ihn am Team einträgt. Die Rolle wird nur bei der Anmeldung gelesen: Wer sie in Entra verliert, behält sie bis zum Ende seiner Sitzung (höchstens 30 Tage).
+- **Personen:** In der Verwaltung nur eine Übersicht (Name, E-Mail, Rolle, Teams, Entnommenes) ohne Anlegen, Bearbeiten oder Löschen; die Routen `/api/users` gibt es nicht mehr. Teams ordnet man im Formular des Teams zu („Mitglieder“).
+- **Rechte:** Mehrere Teams pro Person, Rechte addieren sich. `permissions()` liefert Bereiche sowie Räume/Kategorien (`None` = alle). Verwaltungsrouten prüfen `require_area(...)`, die Ausleihe `can_borrow()` (Raum freigegeben und Kategorie freigegeben oder keine Kategorie). Ohne Verwaltungsbereich liefert `/api/state` nur ausleihbare Artikel und solche, die man selbst hat (zum Zurückgeben); jeder Artikel hat `can_borrow`. Mindestens eine Person muss das Recht „nutzer“ behalten, über ein Team oder als Administrator (`ensure_user_admin()`). Im Frontend `can(area)`, `canManage()`, `canBorrow(item)`, `roomAllowed(id)` aus `core.js`.
 
 - **Start** (`#start`, `viewStart()` in `start.js`): erste Seite nach der Anmeldung, erster Punkt der Navigation und Ziel des Markenlinks oben links; unbekannte Adressen landen hier. Oben der Knopf „Artikel entnehmen“ und, mit dem Bereich „entnommen“, „Artikel zuweisen“ (führt nach `#zuweisen`). Darunter drei eingeklappte Abschnitte mit der Zahl der Einträge in Klammern: „Bei mir“ (mit Kistennummer und Verweis zur Rückgabe), „Merkliste“ (die ersten fünf Einträge) und, für alle mit einem Verwaltungsbereich, „Verwaltung“ als Wegweiser: je freigegebenem Bereich eine Zeile, die dorthin führt (Meldungen mit offenen Schadensmeldungen und Mindestbeständen, Entnommen, Artikel, Räume, Personen und Teams). Die Zahl an „Verwaltung“ ist die Summe aus offenen Schadensmeldungen und unterschrittenen Mindestbeständen und erscheint nur mit dem Bereich „meldungen“. Aufgeklappte Abschnitte bleiben offen, bis die Seite neu geladen wird. Nur Anzeige, keine eigenen Buchungen.
 - **Navigation:** Die Hauptnavigation zeigt Icons (`icon` je Route in `app.js`, Pfade in `ICONS` in `core.js`); der Name steht als Tooltip und `aria-label` am Link, Zähler als kleine Marke am Icon. Passen nicht alle Punkte in die Leiste (52 px je Punkt, `SLOT`), liegen die letzten hinter dem Knopf „Mehr“ (⋯) in einem Menü mit Icon und Namen; Escape oder ein Klick daneben schließt es. Welche Punkte jemand sieht, bestimmt `allowed` an der Route.
@@ -124,23 +133,23 @@ static/js/admin/personen.js   Personen und Teams
 - Auswahlfelder: kein `<select>`, sondern `picker()` aus `core.js`. Der Knopf sieht aus wie ein Feld und öffnet ein Blatt mit großen Zeilen (Zusatzangabe je Zeile, Gruppen, ab neun Einträgen Suche), weil die Liste eines `<select>` am Rechner sehr klein ist und sich nicht gestalten lässt. Er verhält sich wie ein `<select>`: `value` lesen und setzen, „change“-Ereignis nach der Wahl, `setOptions()` zum Tauschen der Einträge; „alle“ oder „keine“ ist ein Eintrag mit `value: ''`. Ohne sichtbares Etikett `label` angeben.
 - Tabellen der Verwaltung passen am Rechner ohne Blättern zur Seite: wenige Spalten, Text bricht um, Nebenangaben stehen klein unter dem Namen (`.sub`, z. B. Artikelnummer, Benutzername, „mindestens 6“). Aktionen einer Zeile sind Icons in der ersten Spalte (`rowTool()` aus `admin/shared.js`, `td.tools`; Name als Tooltip und `aria-label`), nicht Text in der letzten.
 - Smartphone zuerst für Nutzeransichten, Verwaltung für den Laptop.
-- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.6.7); sie wird oben rechts neben dem Namen angezeigt.
+- Bei Änderungen am Frontend `VERSION` in `static/js/app.js` erhöhen (aktuell 0.7.0); sie wird oben rechts neben dem Namen angezeigt.
 - Schreibende Aufrufe im Frontend immer über `attempt(() => api(...))`, sonst fehlen Rückfrage und Schutz vor doppelter Buchung.
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 
 ## Bewusst vereinfacht
 
-- Lokale Testzugänge statt Microsoft-Anmeldung.
+- Abmelden beendet nur die Sitzung in der App, nicht die bei Microsoft.
+- Personen lassen sich nicht löschen; wer Entra verlässt, bleibt in der Liste stehen.
 - Kein HTTPS, kein Zugriff von außen, kein Backup.
-- Fotos unter `/uploads` sind ohne Anmeldung abrufbar.
+- Fotos unter `/uploads` gibt es nur mit Anmeldung (Route `upload()` in `main.py`).
 - Benachrichtigung nur in der App (Zähler an „Verwaltung“ für Teams mit dem Bereich „Meldungen“).
 
 ## Nächste Schritte
 
 1. **Raspberry Pi:** systemd-Dienst, Datenverzeichnis auf SSD über `LAGER_DATA`, tägliches Backup von Datenbank und Fotos mit 14 Tagen Aufbewahrung, HTTPS über Cloudflare Tunnel oder Tailscale.
-2. **Microsoft Entra ID:** Anmeldung per OpenID Connect. Nur `app/auth.py` und die Login-Route ersetzen; `current_user()`, `permissions()` und `require_area()` bleiben die Schnittstelle. Nutzer werden dann über die Microsoft-Benutzer-ID geführt, Teams weiter in der App (optional später aus Entra-Gruppen befüllt).
-3. **Offen:** Fotos hinter die Anmeldung legen, Cookie mit `secure` setzen, sobald HTTPS aktiv ist.
+2. **Offen:** Teams optional aus Entra-Gruppen befüllen; Personen entfernen, die es in Entra nicht mehr gibt.
 
 ## Nicht-Ziele
 

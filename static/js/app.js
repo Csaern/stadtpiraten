@@ -1,12 +1,12 @@
 // Einstieg: Anmeldung, Rahmen mit Navigation und Wechsel zwischen den Ansichten.
-import { S, api, reload, attempt, h, icon, fill, can, canManage, myHoldings, lowStock } from './core.js';
+import { S, reload, h, icon, fill, can, canManage, myHoldings, lowStock } from './core.js';
 import { viewBestand, viewMerkliste, viewMeine } from './views-user.js';
 import { viewPick } from './pick.js';
 import { viewAdmin, viewAssign } from './admin.js';
 import { viewStart } from './start.js';
 
 // Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
-export const VERSION = '0.6.7';
+export const VERSION = '0.7.0';
 
 const root = document.getElementById('app');
 const routes = {
@@ -37,35 +37,21 @@ async function start() {
   showShell();
 }
 
+// Angemeldet wird bei Microsoft: /auth/login leitet dorthin und kommt mit gesetzter Sitzung zurück
 function showLogin() {
   cleanup?.(); cleanup = null; drawNav = () => {};
-  const username = h('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', required: true });
-  const password = h('input', { type: 'password', autocomplete: 'current-password', required: true });
-  const submit = async (event) => {
-    event.preventDefault();
-    if (await attempt(() => api('/api/login', { method: 'POST', body: { username: username.value, password: password.value } }))) start();
-  };
-  const demo = (name) => h('button', { class: 'link', type: 'button', onclick: () => { username.value = name; password.value = name; } }, name);
-  fill(root, h('div', { class: 'login' },
-    h('h1', {}, 'Stadtpiraten App'),
-    h('form', { onsubmit: submit },
-      h('label', { class: 'field' }, h('span', {}, 'Benutzername'), username),
-      h('label', { class: 'field' }, h('span', {}, 'Passwort'), password),
-      h('button', { class: 'btn block', type: 'submit' }, 'Anmelden')),
-    h('div', { class: 'demo' },
-      h('p', {}, 'Testzugänge im Prototyp. Das Passwort entspricht jeweils dem Benutzernamen.'),
-      demo('admin'), demo('anna'), demo('ben'))));
-  username.focus();
+  const link = h('a', { class: 'btn block', href: '/auth/login' }, 'Mit Microsoft anmelden');
+  fill(root, h('div', { class: 'login' }, h('h1', {}, 'Stadtpiraten App'), link));
+  link.focus();
 }
 
 function showShell() {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Hauptmenü' });
   const main = h('main', {});
-  const logout = async () => { await attempt(() => api('/api/logout', { method: 'POST' })); location.hash = ''; showLogin(); };
   fill(root,
     h('header', { class: 'top' },
       h('a', { class: 'brand', href: '#start' }, 'Lager'), nav,
-      h('div', { class: 'who' }, h('span', { class: 'version', title: 'Version der App' }, `v${VERSION}`), h('span', { class: 'name' }, S.me.name), h('button', { class: 'link', type: 'button', onclick: logout }, 'Abmelden'))),
+      h('div', { class: 'who' }, h('span', { class: 'version', title: 'Version der App' }, `v${VERSION}`), h('span', { class: 'name' }, S.me.name), h('a', { class: 'link', href: '/auth/logout' }, 'Abmelden'))),
     main);
 
   // Navigation mit Icons; der Name steht als Tooltip und für Vorleseprogramme am Link.

@@ -21,10 +21,10 @@ export function tabNutzer(body) {
     fill(users, S.users.map((user) => {
       const held = S.holdings.filter((entry) => entry.user_id === user.id).reduce((sum, entry) => sum + entry.quantity, 0);
       return h('tr', {},
-        h('td', { class: 'tools' }, rowTool('edit', `${user.name} bearbeiten`, () => openUserForm(user, draw)),
-          can('entnommen') ? rowTool('assign', `${user.name} einen Artikel zuweisen`, () => openAssign({ after: draw, userId: user.id })) : null),
-        h('td', {}, h('strong', {}, user.name), h('span', { class: 'sub' }, user.username)),
-        h('td', {}, namesOf(S.teams, user.team_ids) || h('span', { class: 'alert' }, 'Kein Team')),
+        h('td', { class: 'tools' }, can('entnommen') ? rowTool('assign', `${user.name} einen Artikel zuweisen`, () => openAssign({ after: draw, userId: user.id })) : null),
+        h('td', {}, h('strong', {}, user.name), user.email ? h('span', { class: 'sub' }, user.email) : null),
+        h('td', {}, user.role === 'admin' ? 'Administrator' : 'Person'),
+        h('td', {}, namesOf(S.teams, user.team_ids) || (user.role === 'admin' ? '–' : h('span', { class: 'alert' }, 'Kein Team'))),
         h('td', { class: 'num' }, held ? h('a', { href: '#verwaltung/entnommen' }, String(held)) : '–'));
     }));
     fill(teams, S.teams.length ? S.teams.map((team) => h('tr', {},
@@ -37,50 +37,17 @@ export function tabNutzer(body) {
       : h('tr', {}, h('td', { colSpan: 6, class: 'muted' }, 'Noch keine Teams angelegt.')));
   };
   body.append(
-    h('div', { class: 'bar' }, h('h2', { class: 'grow' }, 'Personen'), h('button', { class: 'btn compact', type: 'button', onclick: () => openUserForm(null, draw) }, 'Person anlegen')),
+    h('div', { class: 'bar' }, h('h2', { class: 'grow' }, 'Personen')),
+    h('p', { class: 'muted small' }, 'Personen erscheinen hier nach ihrer ersten Anmeldung über Microsoft. Name, E-Mail und Rolle kommen bei jeder Anmeldung von dort; Teams ordnet man am Team zu.'),
     h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Name'), h('th', {}, 'Teams'), h('th', { class: 'num' }, 'Entnommen'))),
+      h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Name'), h('th', {}, 'Rolle'), h('th', {}, 'Teams'), h('th', { class: 'num' }, 'Entnommen'))),
       users)),
     h('div', { class: 'bar', style: 'margin-top:2.5rem' }, h('h2', { class: 'grow' }, 'Teams'), h('button', { class: 'btn compact', type: 'button', onclick: () => openTeamForm(null, draw) }, 'Team anlegen')),
-    h('p', { class: 'muted small' }, 'Wer in mehreren Teams ist, bekommt alle Rechte zusammen. Ohne Team sieht eine Person keinen Bestand und keine Verwaltung.'),
+    h('p', { class: 'muted small' }, 'Wer in mehreren Teams ist, bekommt alle Rechte zusammen. Ohne Team sieht eine Person keinen Bestand und keine Verwaltung. Administratoren dürfen alles, auch ohne Team.'),
     h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Team'), h('th', {}, 'Verwaltung'), h('th', {}, 'Räume'), h('th', {}, 'Kategorien'), h('th', { class: 'num' }, 'Mitglieder'))),
       teams)));
   draw();
-}
-
-function openUserForm(user, after) {
-  const name = h('input', { type: 'text', value: user?.name ?? '', maxLength: 80 });
-  const username = h('input', { type: 'text', value: user?.username ?? '', maxLength: 40, autocapitalize: 'none', autocomplete: 'off' });
-  const password = h('input', { type: 'password', autocomplete: 'new-password' });
-  const teams = checkList(S.teams.map((team) => ({ id: team.id, label: team.name })), user?.team_ids ?? []);
-  const save = async () => {
-    const payload = { name: name.value, username: username.value, password: password.value, team_ids: teams.get() };
-    if (!(await attempt(() => api(user ? `/api/users/${user.id}` : '/api/users', { method: user ? 'PUT' : 'POST', body: payload })))) return;
-    dialog.close();
-    toast(user ? 'Person gespeichert' : 'Person angelegt');
-    await reload();
-    after();
-  };
-  const remove = async () => {
-    if (!confirm(`${user.name} löschen?`)) return;
-    if (!(await attempt(() => api(`/api/users/${user.id}`, { method: 'DELETE' })))) return;
-    dialog.close();
-    toast('Person gelöscht');
-    await reload();
-    after();
-  };
-  const dialog = openDialog({
-    title: user ? 'Person bearbeiten' : 'Person anlegen',
-    body: [field('Name', name), field('Benutzername', username),
-      field(user ? 'Neues Passwort (leer lassen, um es zu behalten)' : 'Passwort (mindestens 4 Zeichen)', password),
-      h('p', { class: 'field-label' }, 'Teams'),
-      S.teams.length ? teams : h('p', { class: 'muted' }, 'Es gibt noch keine Teams.')],
-    actions: [
-      user && user.id !== S.me.id ? h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Löschen') : null,
-      h('button', { class: 'btn', type: 'button', onclick: save }, 'Speichern'),
-    ],
-  });
 }
 
 // Team: Verwaltungsbereiche, Räume, Kategorien und Mitglieder

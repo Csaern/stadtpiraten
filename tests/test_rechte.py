@@ -63,18 +63,7 @@ def test_verwaltungsbereiche_sind_getrennt(anna, ben, lager):
     # Anna pflegt Artikel und Räume, darf aber weder zuweisen noch Personen verwalten
     assert anna.put(f"/api/items/{hammer['id']}", json={**hammer, "quantity": 6}).status_code == 200
     assert anna.post("/api/assign", json={"item_id": hammer["id"], "user_id": ben_id, "quantity": 1}).status_code == 403
-    assert anna.delete(f"/api/users/{ben_id}").status_code == 403
+    assert anna.post("/api/teams", json={"name": "Neues Team"}).status_code == 403
     # Ben hat keinen Verwaltungsbereich
     assert ben.put(f"/api/items/{hammer['id']}", json={**hammer, "quantity": 99}).status_code == 403
     assert lager.item("Hammer")["quantity"] == 6
-
-
-def test_person_mit_leihartikeln_laesst_sich_nicht_loeschen(admin, lager):
-    answer = admin.delete(f"/api/users/{lager.user('ben')['id']}")
-
-    assert answer.status_code == 409
-    assert "2 Artikel" in answer.json()["detail"]
-
-
-def test_man_kann_sich_nicht_selbst_loeschen(admin, lager):
-    assert admin.delete(f"/api/users/{lager.user('admin')['id']}").status_code == 409

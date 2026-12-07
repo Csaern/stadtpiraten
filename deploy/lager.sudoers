@@ -1,0 +1,3 @@
+# Nach /etc/sudoers.d/lager (siehe INSTALL.md). Der Nutzer lager darf für das Update genau den
+# Dienst lager.service anhalten und starten, sonst nichts.
+lager ALL=(root) NOPASSWD: /usr/bin/systemctl stop lager.service, /usr/bin/systemctl start lager.service

@@ -1,11 +1,9 @@
-"""Anmeldung für den Prototyp: Benutzername, Passwort und Sitzungs-Cookie.
+"""Personen, Sitzungen und Rechte.
 
-Dieses Modul ist bewusst klein gehalten. Für den Umbau auf die Microsoft-
-Anmeldung wird nur der Login-Weg ersetzt; current_user(), permissions() und
-require_area() bleiben die Schnittstelle für den Rest der App.
+Angemeldet wird über Microsoft Entra ID (oidc.py und die Routen /auth/... in main.py). Hier entsteht daraus
+die Person in der Datenbank und die Sitzung. current_user(), permissions() und require_area() sind die
+Schnittstelle für den Rest der App.
 """
-import hashlib
-import hmac
 import secrets
 from typing import Optional
 
@@ -14,36 +12,39 @@ from fastapi import Cookie, Depends, HTTPException
 from .db import AREAS, get_db
 
 COOKIE = "lager_sid"
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000)
-    return f"{salt.hex()}${digest.hex()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        salt_hex, digest_hex = stored.split("$")
-    except ValueError:
-        return False
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt_hex), 200_000)
-    return hmac.compare_digest(digest.hex(), digest_hex)
+SESSION_DAYS = 30
+ADMIN_ROLE = "admin"  # Wert der App-Rolle in Entra ID
 
 
 def create_session(db, user_id: int) -> str:
     token = secrets.token_urlsafe(32)
+    db.execute("DELETE FROM sessions WHERE created_at <= datetime('now', ?)", (f"-{SESSION_DAYS} days",))
     db.execute("INSERT INTO sessions (token, user_id) VALUES (?, ?)", (token, user_id))
     return token
+
+
+def sign_in(db, claims: dict) -> int:
+    """Person zu einem geprüften ID-Token: beim ersten Mal anlegen, sonst Name, E-Mail und Rolle auffrischen.
+    Geführt wird sie über die Objekt-ID (oid), die sich auch bei Namenswechsel nie ändert."""
+    email = str(claims.get("email") or claims.get("preferred_username") or "").strip()
+    name = str(claims.get("name") or "").strip() or email or "Ohne Namen"
+    roles = claims.get("roles") or []
+    role = "admin" if isinstance(roles, list) and ADMIN_ROLE in roles else "user"
+    user = db.execute("SELECT id FROM users WHERE oid = ?", (claims["oid"],)).fetchone()
+    if user is None:
+        return db.execute("INSERT INTO users (oid, name, email, role) VALUES (?, ?, ?, ?)",
+                          (claims["oid"], name, email, role)).lastrowid
+    db.execute("UPDATE users SET name = ?, email = ?, role = ? WHERE id = ?", (name, email, role, user["id"]))
+    return user["id"]
 
 
 def current_user(lager_sid: Optional[str] = Cookie(None), db=Depends(get_db)):
     user = None
     if lager_sid:
         user = db.execute(
-            "SELECT u.id, u.name, u.username FROM sessions s "
-            "JOIN users u ON u.id = s.user_id WHERE s.token = ?",
-            (lager_sid,),
+            "SELECT u.id, u.name, u.email, u.role FROM sessions s "
+            "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > datetime('now', ?)",
+            (lager_sid, f"-{SESSION_DAYS} days"),
         ).fetchone()
     if user is None:
         raise HTTPException(401, "Nicht angemeldet")
@@ -51,7 +52,11 @@ def current_user(lager_sid: Optional[str] = Cookie(None), db=Depends(get_db)):
 
 
 def permissions(db, user_id: int) -> dict:
-    """Rechte aus allen Teams zusammen. rooms/categories = None heißt: alle."""
+    """Rechte aus allen Teams zusammen. rooms/categories = None heißt: alle.
+    Administratoren (Rolle aus Entra ID) dürfen alles, auch ohne Team."""
+    role = db.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
+    if role and role["role"] == "admin":
+        return {"areas": set(AREAS), "rooms": None, "categories": None}
     teams = db.execute(
         "SELECT t.id, t.all_rooms, t.all_categories FROM teams t "
         "JOIN team_members m ON m.team_id = t.id WHERE m.user_id = ?",
@@ -76,6 +81,6 @@ def require_area(*areas: str):
     """Abhängigkeit für Verwaltungsrouten: eines der Teams muss einen der Bereiche freigeben."""
     def check(user=Depends(current_user), db=Depends(get_db)):
         if not permissions(db, user["id"])["areas"] & set(areas):
-            raise HTTPException(403, "Dafür hat keines deiner Teams die Berechtigung")
+            raise HTTPException(403, "Dafür hast du keine Berechtigung")
         return user
     return check

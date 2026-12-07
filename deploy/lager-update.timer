@@ -1,0 +1,9 @@
+[Unit]
+Description=Lager – alle 10 Minuten prüfen, ob origin/main neuer ist
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

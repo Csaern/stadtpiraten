@@ -143,7 +143,7 @@ static/js/admin/personen.js   Personen (nur Übersicht) und Teams
 
 Alles dazu liegt in `deploy/`, die Ersteinrichtung Schritt für Schritt in `deploy/INSTALL.md`. Code in `/opt/lager/app` (Branch `main`), venv in `/opt/lager/venv`, Daten in `/opt/lager/data`, Einstellungen in `/etc/lager/lager.env`; alles läuft als Nutzer `lager`.
 
-- **Dienst** (`lager.service`): uvicorn auf `127.0.0.1:8000` (fest in der Unit, nicht über `LAGER_HOST`/`LAGER_PORT`), Neustart bei Absturz, schreiben darf er nur in `/opt/lager/data`. `run.py` und `.env` spielen auf dem Pi keine Rolle.
+- **Dienst** (`lager.service`): uvicorn auf `127.0.0.1:8010`, Neustart bei Absturz, schreiben darf er nur in `/opt/lager/data`. Die Adresse steht fest in der Unit, der Port nur in `deploy/port.env` (`LAGER_PORT`); die Unit liest die Datei als `EnvironmentFile`, `update.sh` für die Prüfung von `/api/health`. `LAGER_HOST`/`LAGER_PORT` aus `lager.env` wirken nicht. `run.py` und `.env` spielen auf dem Pi keine Rolle, lokal bleibt es bei Port 8000.
 - **`GET /api/health`** (ohne Anmeldung): `{status, version, database: {ok, schema_version}}`, 503, wenn die Datenbank nicht antwortet. `version` liest `main.py` aus `VERSION` in `static/js/app.js`, es gibt sie nur dort.
 - **Backup** (`backup.sh`, täglich 03:00 Uhr über `lager-backup.timer`): je Lauf ein Ordner `BACKUP_DIR/lager-JJJJ-MM-TT_HHMMSS` mit `lager.db` (über `sqlite3 .backup`, danach `integrity_check`) und `uploads.tar.gz`; Ordner älter als `BACKUP_KEEP_DAYS` (14) werden gelöscht, aber erst nach einem gelungenen Lauf.
 - **Update** (`update.sh`, alle 10 Minuten über `lager-update.timer`): tut nichts, solange `origin/main` nicht neuer ist. Sonst Dienst anhalten, Backup, `git merge --ff-only`, `pip install`, Dienst starten, `/api/health` prüfen (30 Versuche). Bei einem Fehlschlag `git reset --hard` auf den vorherigen Commit; hat der neue Stand das Schema verändert (`schema_version`), kommt die Datenbank aus dem Backup zurück und die migrierte bleibt als `lager.db.nach-update-<Commit>` liegen. Der gescheiterte Commit steht in `data/update-fehlgeschlagen` und wird übersprungen, bis `origin/main` weitergeht. Heißt: Was auf `main` landet, läuft nach spätestens 10 Minuten auf dem Pi.
@@ -160,7 +160,7 @@ Alles dazu liegt in `deploy/`, die Ersteinrichtung Schritt für Schritt in `depl
 
 ## Nächste Schritte
 
-1. **HTTPS:** Cloudflare Tunnel oder Tailscale vor `127.0.0.1:8000`; erst damit ist die Anmeldung von anderen Geräten möglich (`LAGER_BASE_URL` mit https).
+1. **HTTPS:** Cloudflare Tunnel oder Tailscale vor `127.0.0.1:8010`; erst damit ist die Anmeldung von anderen Geräten möglich (`LAGER_BASE_URL` mit https).
 2. **Offen:** Teams optional aus Entra-Gruppen befüllen; Personen entfernen, die es in Entra nicht mehr gibt.
 
 ## Nicht-Ziele

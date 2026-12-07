@@ -1,0 +1,9 @@
+[Unit]
+Description=Lager – Backup von Datenbank und Fotos
+
+[Service]
+Type=oneshot
+User=lager
+Group=lager
+EnvironmentFile=/etc/lager/lager.env
+ExecStart=/opt/lager/app/deploy/backup.sh

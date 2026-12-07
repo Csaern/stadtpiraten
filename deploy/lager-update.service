@@ -1,0 +1,12 @@
+[Unit]
+Description=Lager – Update von origin/main, falls es etwas Neues gibt
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lager
+Group=lager
+EnvironmentFile=/etc/lager/lager.env
+ExecStart=/opt/lager/app/deploy/update.sh
+TimeoutStartSec=20min

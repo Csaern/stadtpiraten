@@ -23,7 +23,7 @@ pip install -r requirements-dev.txt   # pytest und httpx, nur für die Entwicklu
 python -m pytest                      # rund 20 Sekunden
 ```
 
-- `tests/` prüft den Server über die API (`TestClient`), nicht einzelne interne Funktionen: Entnehmen, Zurückgeben, Zuweisen und Merkliste (`test_ausleihe.py`), Rechte der Teams (`test_rechte.py`), Regalplätze (`test_regale.py`), Schutz vor doppelter Buchung (`test_wiederholung.py`), Anmeldung über Microsoft, Rolle und Fotos (`test_anmeldung.py`), Migrationen (`test_migrationen.py`).
+- `tests/` prüft den Server über die API (`TestClient`), nicht einzelne interne Funktionen: Entnehmen, Zurückgeben, Zuweisen und Merkliste (`test_ausleihe.py`), Rechte der Teams (`test_rechte.py`), Regalplätze (`test_regale.py`), Schutz vor doppelter Buchung (`test_wiederholung.py`), Anmeldung über Microsoft, Rolle und Fotos (`test_anmeldung.py`), Migrationen (`test_migrationen.py`), `/api/health` (`test_health.py`). Die Skripte in `deploy/` haben keine Tests.
 - `tests/conftest.py` setzt `LAGER_DATA` auf einen eigenen Ordner, bevor `app` importiert wird, und legt vor jedem Test die Beispieldaten aus `app/seed.py` neu an. `data/lager.db` wird nie angefasst. Die Tests hängen an den Beispieldaten (Hammer 4 Stück, Gewebeband 9 Rollen, Ben nur Werkstatt); wer `seed.py` ändert, muss sie mitziehen. Die Fixtures `admin`, `anna` und `ben` legen die Sitzung direkt in der Datenbank an (`login()`), ohne Microsoft. `test_anmeldung.py` geht den Weg über `/auth/login` und `/auth/callback`; ersetzt sind dort nur der Token-Endpunkt (`oidc.exchange_code`) und der Schlüssel (`oidc.signing_key`), das Token prüft die App wie im Betrieb.
 - Für das Frontend gibt es noch keine Tests.
 - Nach Änderungen an `app/` die Tests laufen lassen; neue Buchungs- oder Rechteregeln bekommen einen Test.
@@ -44,6 +44,7 @@ app/oidc.py    Microsoft Entra ID: Einstellungen, Adresse zur Anmeldung, Tausch 
 app/env.py     liest .env ein (load_env())
 app/auth.py    Person aus dem ID-Token (sign_in()), Sitzung, current_user(), permissions(), require_area()
 app/seed.py    Beispieldaten (nur mit LAGER_SEED_DEMO=1)
+deploy/        Betrieb auf dem Raspberry Pi: systemd-Dienste und Timer, backup.sh, update.sh, INSTALL.md
 static/js/app.js         Anmeldeseite mit Link zu Microsoft, Navigation mit Icons und „Mehr“, Routing über location.hash, VERSION
 static/js/start.js       Startseite (Entnehmen, Zuweisen, eingeklappt Bei mir, Merkliste und Wegweiser in die Verwaltung)
 static/js/motion.js      Feder (`spring()`), Wurfweite, weicher Anschlag und das wegziehbare Blatt (`attachSheet()`)
@@ -138,17 +139,28 @@ static/js/admin/personen.js   Personen (nur Übersicht) und Teams
 - Alle Nicht-API-Antworten tragen `Cache-Control: no-cache` (Middleware in `main.py`). Ohne das mischt der Browser nach Updates alte und neue ES-Module und die Seite bleibt weiß. `index.html` zeigt nach 4 s einen Hinweis, falls `#app` leer bleibt.
 - Koordinaten: Raum von (0,0) bis (width, depth), x nach rechts, z nach vorn. In Three.js gilt `rotation.y = -Grad`, damit 3D und Grundriss übereinstimmen.
 
+## Betrieb auf dem Pi
+
+Alles dazu liegt in `deploy/`, die Ersteinrichtung Schritt für Schritt in `deploy/INSTALL.md`. Code in `/opt/lager/app` (Branch `main`), venv in `/opt/lager/venv`, Daten in `/opt/lager/data`, Einstellungen in `/etc/lager/lager.env`; alles läuft als Nutzer `lager`.
+
+- **Dienst** (`lager.service`): uvicorn auf `127.0.0.1:8000` (fest in der Unit, nicht über `LAGER_HOST`/`LAGER_PORT`), Neustart bei Absturz, schreiben darf er nur in `/opt/lager/data`. `run.py` und `.env` spielen auf dem Pi keine Rolle.
+- **`GET /api/health`** (ohne Anmeldung): `{status, version, database: {ok, schema_version}}`, 503, wenn die Datenbank nicht antwortet. `version` liest `main.py` aus `VERSION` in `static/js/app.js`, es gibt sie nur dort.
+- **Backup** (`backup.sh`, täglich 03:00 Uhr über `lager-backup.timer`): je Lauf ein Ordner `BACKUP_DIR/lager-JJJJ-MM-TT_HHMMSS` mit `lager.db` (über `sqlite3 .backup`, danach `integrity_check`) und `uploads.tar.gz`; Ordner älter als `BACKUP_KEEP_DAYS` (14) werden gelöscht, aber erst nach einem gelungenen Lauf.
+- **Update** (`update.sh`, alle 10 Minuten über `lager-update.timer`): tut nichts, solange `origin/main` nicht neuer ist. Sonst Dienst anhalten, Backup, `git merge --ff-only`, `pip install`, Dienst starten, `/api/health` prüfen (30 Versuche). Bei einem Fehlschlag `git reset --hard` auf den vorherigen Commit; hat der neue Stand das Schema verändert (`schema_version`), kommt die Datenbank aus dem Backup zurück und die migrierte bleibt als `lager.db.nach-update-<Commit>` liegen. Der gescheiterte Commit steht in `data/update-fehlgeschlagen` und wird übersprungen, bis `origin/main` weitergeht. Heißt: Was auf `main` landet, läuft nach spätestens 10 Minuten auf dem Pi.
+- Die Units werden nach `/etc/systemd/system` kopiert; ändert sich eine Datei in `deploy/*.service`, `*.timer` oder `lager.sudoers`, muss man sie auf dem Pi von Hand neu kopieren (steht in `INSTALL.md`). Die Skripte laufen direkt aus dem Repository und kommen mit dem Update.
+
 ## Bewusst vereinfacht
 
 - Abmelden beendet nur die Sitzung in der App, nicht die bei Microsoft.
 - Personen lassen sich nicht löschen; wer Entra verlässt, bleibt in der Liste stehen.
-- Kein HTTPS, kein Zugriff von außen, kein Backup.
+- Kein HTTPS und kein Zugriff von außen: Die App lauscht auf dem Pi nur auf 127.0.0.1.
+- Das Backup liegt in der Voreinstellung auf demselben Datenträger wie die Daten.
 - Fotos unter `/uploads` gibt es nur mit Anmeldung (Route `upload()` in `main.py`).
 - Benachrichtigung nur in der App (Zähler an „Verwaltung“ für Teams mit dem Bereich „Meldungen“).
 
 ## Nächste Schritte
 
-1. **Raspberry Pi:** systemd-Dienst, Datenverzeichnis auf SSD über `LAGER_DATA`, tägliches Backup von Datenbank und Fotos mit 14 Tagen Aufbewahrung, HTTPS über Cloudflare Tunnel oder Tailscale.
+1. **HTTPS:** Cloudflare Tunnel oder Tailscale vor `127.0.0.1:8000`; erst damit ist die Anmeldung von anderen Geräten möglich (`LAGER_BASE_URL` mit https).
 2. **Offen:** Teams optional aus Entra-Gruppen befüllen; Personen entfernen, die es in Entra nicht mehr gibt.
 
 ## Nicht-Ziele

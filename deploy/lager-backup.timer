@@ -1,0 +1,10 @@
+[Unit]
+Description=Lager – tägliches Backup um 03:00 Uhr
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+# War der Pi um 03:00 Uhr aus, wird das Backup nach dem Einschalten nachgeholt
+Persistent=true
+
+[Install]
+WantedBy=timers.target

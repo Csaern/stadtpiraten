@@ -2,7 +2,9 @@
 import csv
 import html
 import io
+import logging
 import os
+import re
 import secrets
 import math
 import sqlite3
@@ -10,13 +12,13 @@ from collections import OrderedDict
 from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import oidc
 from .auth import COOKIE, SESSION_DAYS, create_session, current_user, permissions, require_area, sign_in
-from .db import AREAS, BASE_DIR, UPLOAD_DIR, get_db, init_db
+from .db import AREAS, BASE_DIR, UPLOAD_DIR, connect, get_db, init_db
 from .seed import seed_if_empty
 
 init_db()
@@ -63,6 +65,29 @@ async def no_double_booking(request: Request, call_next):
     answer = Response(content=body, status_code=response.status_code)
     answer.raw_headers = response.raw_headers
     return answer
+
+
+# ---------- Zustand des Servers ----------
+
+# Die Version steht nur an einer Stelle: VERSION in static/js/app.js
+VERSION = re.search(r"VERSION = '([^']+)'", (BASE_DIR / "static" / "js" / "app.js").read_text(encoding="utf-8")).group(1)
+
+
+@app.get("/api/health")
+def health():
+    """Ohne Anmeldung, für deploy/update.sh und Überwachung: Version der App und ob die Datenbank antwortet.
+    503, wenn nicht. Einzelheiten zu einem Fehler stehen nur im Protokoll."""
+    try:
+        conn = connect()
+        try:
+            schema = conn.execute("SELECT version FROM schema_version").fetchone()[0]
+            conn.execute("SELECT COUNT(*) FROM users").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as error:
+        logging.getLogger("lager").error("Datenbank antwortet nicht: %s", error)
+        return JSONResponse({"status": "error", "version": VERSION, "database": {"ok": False}}, status_code=503)
+    return {"status": "ok", "version": VERSION, "database": {"ok": True, "schema_version": schema}}
 
 
 # ---------- Hilfsfunktionen ----------

@@ -77,6 +77,10 @@ Dann auf dem Smartphone `http://<IP-Adresse des Rechners>:8000` öffnen. Für di
 
 Den Ordner `data/` löschen und neu starten. Mit `LAGER_SEED_DEMO=1` werden die Beispieldaten dann neu angelegt.
 
+## Betrieb auf dem Raspberry Pi
+
+Dienst, tägliches Backup und automatisches Update liegen unter `deploy/`. Die Ersteinrichtung steht Schritt für Schritt in [`deploy/INSTALL.md`](deploy/INSTALL.md). Ist das Update eingerichtet, läuft jeder Stand von `main` nach spätestens 10 Minuten auf dem Pi; antwortet die App danach nicht, geht der Pi von selbst auf den vorherigen Stand zurück.
+
 ## Arbeitsweise
 
 Auf `main` wird nicht direkt gearbeitet. Jede Änderung bekommt einen eigenen Feature-Branch und kommt über einen Pull Request zurück.
@@ -140,6 +144,7 @@ static/
   js/admin.js        Verwaltung
   vendor/            Three.js und Schrift, lokal eingebunden (kein Internet nötig)
 data/                entsteht beim Start: lager.db und uploads/
+deploy/              Betrieb auf dem Raspberry Pi (systemd, Backup, Update, INSTALL.md)
 run.py               Startskript
 CLAUDE.md            Datenmodell, Abläufe, fachliche Entscheidungen und Konventionen
 ```
@@ -151,11 +156,10 @@ Technik: Python mit FastAPI, SQLite (Standardmodul `sqlite3`, kein ORM) und PyJW
 - Abmelden beendet nur die Sitzung in der App, nicht die bei Microsoft.
 - Personen lassen sich in der App nicht löschen.
 - Kein HTTPS, kein Zugriff von außerhalb des Heimnetzes.
-- Kein automatisches Backup.
 - Keine Historie, keine Reservierungen, keine Rückgabefristen: Es zählt nur der aktuelle Stand.
 - Die Benachrichtigung der Verwaltung erscheint in der App (Zähler an „Verwaltung“), nicht per E-Mail.
 
 ## Nächste Schritte
 
-1. Betrieb auf dem Raspberry Pi: Dienst einrichten, Datenverzeichnis auf SSD, tägliches Backup, HTTPS über einen Tunnel.
+1. HTTPS über einen Tunnel vor die App auf dem Pi setzen.
 2. Teams optional aus Entra-Gruppen befüllen.

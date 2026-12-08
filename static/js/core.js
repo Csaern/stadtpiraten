@@ -32,6 +32,22 @@ let scope = null; // { id, calls } während attempt() läuft
 const shortHash = (text) => { let hash = 5381; for (let index = 0; index < text.length; index++) hash = ((hash * 33) ^ text.charCodeAt(index)) >>> 0; return hash.toString(36); };
 const randomId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
+// Ohne Sitzung (401) geht es zur Anmeldung, je Seitenaufruf aber nur ein einziges Mal: Liefern mehrere
+// Aufrufe nebeneinander 401, begänne sonst jeder eine eigene Anmeldung bei Microsoft, und die scheitern
+// aneinander (AADSTS165000).
+let loginStarted = false;
+function toLogin() {
+  if (loginStarted) return;
+  loginStarted = true;
+  location.assign('/auth/login');
+}
+// Für „Zurück“ von Microsoft: sagt, ob von hier aus eine Anmeldung begonnen wurde, und gibt die nächste frei
+export function loginReturned() {
+  const started = loginStarted;
+  loginStarted = false;
+  return started;
+}
+
 export async function api(path, { method = 'GET', body, raw, type } = {}) {
   const options = { method, headers: {}, credentials: 'same-origin' };
   if (raw !== undefined) { options.body = raw; options.headers['Content-Type'] = type; }
@@ -60,6 +76,7 @@ export async function api(path, { method = 'GET', body, raw, type } = {}) {
     const detail = data && typeof data.detail === 'string' ? data.detail : 'Die Eingabe ist unvollständig oder ungültig';
     const error = new Error(detail);
     error.status = response.status;
+    if (response.status === 401) toLogin();
     throw error;
   }
   return data;

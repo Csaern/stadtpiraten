@@ -134,7 +134,7 @@ app/
   seed.py    Beispieldaten (nur mit LAGER_SEED_DEMO=1)
 static/
   index.html, css/app.css
-  js/app.js          Anmeldeseite, Navigation, Routing
+  js/app.js          Start, Navigation, Routing
   js/core.js         Zustand, Hilfsfunktionen, Dialog, Mengenwähler, Icons
   js/views-user.js   Bestand (Liste und Katalog), Merkliste, Bei mir
   js/pick.js         Gegenstände raussuchen

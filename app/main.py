@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import oidc
-from .auth import COOKIE, SESSION_DAYS, create_session, current_user, permissions, require_area, sign_in
+from .auth import COOKIE, SESSION_DAYS, create_session, current_user, permissions, require_area, session_user, sign_in
 from .db import AREAS, BASE_DIR, UPLOAD_DIR, connect, get_db, init_db
 from .seed import seed_if_empty
 
@@ -202,27 +202,49 @@ def reduce_holding(db, item_id: int, user_id: int, quantity: int) -> int:
 LOGIN_COOKIE = "lager_login"  # state, nonce und PKCE-Geheimnis eines laufenden Anmeldeversuchs (10 Minuten)
 
 
-def login_failed(message: str, status: int = 400) -> HTMLResponse:
-    """Kleine Seite für Fehler bei der Anmeldung; die Web-App selbst ist hier noch nicht geladen."""
-    answer = HTMLResponse(
+# Nichts unter /auth darf aus einem Zwischenspeicher kommen (Browser, Cloudflare): Jede Antwort gehört zu genau
+# einem Anmeldeversuch. Eine wiederverwendete Umleitung trüge state und nonce eines alten Versuchs zu Microsoft.
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def login_page(title: str, message: str, link: str, status: int = 200) -> HTMLResponse:
+    """Kleine Seite rund um die Anmeldung; die Web-App selbst ist hier nicht geladen. Der Link startet die
+    Anmeldung erst auf einen Klick, die Seite leitet nie von selbst weiter."""
+    return HTMLResponse(
         '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Lager</title>'
         '<link rel="stylesheet" href="/css/app.css"></head><body><div class="login">'
-        f'<h1>Anmeldung nicht möglich</h1><p>{html.escape(message)}</p>'
-        '<p><a class="btn block" href="/auth/login">Erneut versuchen</a></p></div></body></html>',
-        status_code=status,
+        f'<h1>{html.escape(title)}</h1><p>{html.escape(message)}</p>'
+        f'<p><a class="btn block" href="/auth/login">{html.escape(link)}</a></p></div></body></html>',
+        status_code=status, headers=NO_STORE,
     )
+
+
+def login_failed(message: str, status: int = 400) -> HTMLResponse:
+    answer = login_page("Anmeldung nicht möglich", message, "Erneut versuchen", status)
     answer.delete_cookie(LOGIN_COOKIE, path="/auth")
     return answer
 
 
+def only_preloading(request: Request) -> bool:
+    """Der Browser lädt die Adresse auf Verdacht (Vorabladen beim Tippen der Adresse oder beim Berühren
+    eines Links, z. B. durch Cloudflare „Speed Brain“), niemand hat sie geöffnet."""
+    purpose = " ".join(request.headers.get(name, "") for name in ("sec-purpose", "purpose", "x-moz"))
+    return "prefetch" in purpose.lower()
+
+
 @app.get("/auth/login")
-def auth_login():
+def auth_login(request: Request):
     if not oidc.configured():
         return login_failed("Die Anmeldung über Microsoft ist auf diesem Server noch nicht eingerichtet "
                             "(LAGER_TENANT_ID, LAGER_CLIENT_ID, LAGER_CLIENT_SECRET, LAGER_BASE_URL).", 503)
+    if only_preloading(request):
+        # Kein Anmeldeversuch auf Verdacht: Er überschriebe das Cookie eines laufenden Versuchs und schickte
+        # eine zweite Anfrage zu Microsoft (AADSTS165000). Der Browser verwirft die Antwort und fragt beim
+        # echten Aufruf noch einmal.
+        return Response(status_code=503, headers=NO_STORE)
     login = oidc.new_login()
-    answer = RedirectResponse(oidc.authorize_url(login), status_code=302)
+    answer = RedirectResponse(oidc.authorize_url(login), status_code=302, headers=NO_STORE)
     answer.set_cookie(LOGIN_COOKIE, ".".join((login["state"], login["nonce"], login["verifier"])), path="/auth",
                       httponly=True, samesite="lax", secure=oidc.secure_cookies(), max_age=600)
     return answer
@@ -246,7 +268,7 @@ def auth_callback(request: Request, code: str = "", state: str = "", error: str 
     db.execute("DELETE FROM sessions WHERE token = ?", (request.cookies.get(COOKIE, ""),))
     token = create_session(db, user_id)
     db.commit()
-    answer = RedirectResponse("/", status_code=302)
+    answer = RedirectResponse("/", status_code=302, headers=NO_STORE)
     answer.delete_cookie(LOGIN_COOKIE, path="/auth")
     answer.set_cookie(COOKIE, token, httponly=True, samesite="lax", secure=oidc.secure_cookies(),
                       max_age=60 * 60 * 24 * SESSION_DAYS)
@@ -256,10 +278,11 @@ def auth_callback(request: Request, code: str = "", state: str = "", error: str 
 @app.get("/auth/logout")
 def auth_logout(request: Request, db=Depends(get_db)):
     """Beendet die Sitzung in der App. Bei Microsoft bleibt die Person angemeldet; beim nächsten Anmelden
-    fragt Microsoft nach dem Konto (prompt=select_account)."""
+    fragt Microsoft nach dem Konto (prompt=select_account). Die Antwort ist eine eigene kleine Seite und
+    keine Umleitung nach /, denn die führte ohne Sitzung sofort wieder in die Anmeldung."""
     db.execute("DELETE FROM sessions WHERE token = ?", (request.cookies.get(COOKIE, ""),))
     db.commit()
-    answer = RedirectResponse("/", status_code=302)
+    answer = login_page("Abgemeldet", "Die Sitzung in der App ist beendet.", "Mit Microsoft anmelden")
     answer.delete_cookie(COOKIE)
     return answer
 
@@ -1064,6 +1087,16 @@ def upload(name: str, user=Depends(current_user)):
     if path.parent != UPLOAD_DIR or not path.is_file():
         raise HTTPException(404, "Foto nicht gefunden")
     return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
+
+
+@app.get("/")
+@app.get("/index.html")
+def web_app(request: Request, db=Depends(get_db)):
+    """Die Seite der Web-App gibt es nur mit Sitzung. Ohne Sitzung beginnt hier die Anmeldung, und zwar
+    genau einmal je Seitenaufruf: Der Server leitet um, bevor irgendein Skript läuft."""
+    if session_user(db, request.cookies.get(COOKIE)) is None:
+        return RedirectResponse("/auth/login", status_code=302, headers=NO_STORE)
+    return FileResponse(BASE_DIR / "static" / "index.html")
 
 
 app.mount("/", StaticFiles(directory=BASE_DIR / "static", html=True), name="static")

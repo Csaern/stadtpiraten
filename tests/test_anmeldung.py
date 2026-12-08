@@ -163,11 +163,72 @@ def test_abmelden_beendet_die_sitzung(microsoft):
     session = client.cookies.get("lager_sid")
     assert client.get("/api/state").status_code == 200
 
-    assert client.get("/auth/logout", follow_redirects=False).status_code == 302
+    # Eine eigene Seite mit Link, keine Umleitung: Abmelden darf nicht gleich die nächste Anmeldung beginnen
+    goodbye = client.get("/auth/logout", follow_redirects=False)
+    assert goodbye.status_code == 200
+    assert 'href="/auth/login"' in goodbye.text
     assert client.get("/api/state").status_code == 401
     # Auch das alte Cookie gilt nicht mehr
     client.cookies.set("lager_sid", session)
     assert client.get("/api/state").status_code == 401
+
+
+def test_seite_ohne_sitzung_leitet_einmal_zur_anmeldung(microsoft):
+    client = TestClient(main.app, base_url="https://lager.example.org")
+    for path in ("/", "/index.html"):
+        answer = client.get(path, follow_redirects=False)
+        assert answer.status_code == 302
+        assert answer.headers["location"] == "/auth/login"
+        assert answer.headers["cache-control"] == "no-store"
+    # Was die Anmeldeseiten selbst brauchen, bleibt ohne Sitzung erreichbar, sonst entstünde eine Schleife
+    assert client.get("/css/app.css", follow_redirects=False).status_code == 200
+
+    sign_in(client)
+    page = client.get("/", follow_redirects=False)
+    assert page.status_code == 200
+    assert '<div id="app">' in page.text
+
+    client.get("/auth/logout")
+    assert client.get("/", follow_redirects=False).status_code == 302
+
+
+def test_seite_mit_abgelaufener_sitzung_leitet_zur_anmeldung(anna):
+    conn = database.connect()
+    conn.execute("UPDATE sessions SET created_at = datetime('now', '-31 days')")
+    conn.commit()
+    conn.close()
+
+    assert anna.get("/", follow_redirects=False).headers["location"] == "/auth/login"
+
+
+def test_antworten_der_anmeldung_werden_nicht_zwischengespeichert(microsoft):
+    client = TestClient(main.app, base_url="https://lager.example.org")
+    assert client.get("/auth/login", follow_redirects=False).headers["cache-control"] == "no-store"
+    assert client.get("/auth/callback", follow_redirects=False).headers["cache-control"] == "no-store"
+    assert client.get("/auth/logout", follow_redirects=False).headers["cache-control"] == "no-store"
+    _, _, answer = sign_in()
+    assert answer.status_code == 302
+    assert answer.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("header", [{"Sec-Purpose": "prefetch"}, {"Sec-Purpose": "prefetch;prerender"},
+                                    {"Purpose": "prefetch"}])
+def test_vorabladen_beginnt_keine_anmeldung(microsoft, header):
+    client = TestClient(main.app, base_url="https://lager.example.org")
+    started = client.get("/auth/login", follow_redirects=False)
+    cookie = client.cookies.get("lager_login")
+
+    guessed = client.get("/auth/login", headers=header, follow_redirects=False)
+
+    assert guessed.status_code == 503
+    assert "location" not in guessed.headers
+    assert guessed.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in guessed.headers
+    # Der laufende Versuch gilt weiter
+    assert client.cookies.get("lager_login") == cookie
+    ASKED["nonce"] = parse_qs(urlparse(started.headers["location"]).query)["nonce"][0]
+    state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    assert client.get("/auth/callback", params={"code": "c", "state": state}, follow_redirects=False).status_code == 302
 
 
 def test_cookie_ist_secure_wenn_die_adresse_https_ist(microsoft, monkeypatch):

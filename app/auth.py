@@ -38,14 +38,19 @@ def sign_in(db, claims: dict) -> int:
     return user["id"]
 
 
+def session_user(db, token: Optional[str]):
+    """Person zur Sitzung aus dem Cookie; None ohne gültige Sitzung."""
+    if not token:
+        return None
+    return db.execute(
+        "SELECT u.id, u.name, u.email, u.role FROM sessions s "
+        "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > datetime('now', ?)",
+        (token, f"-{SESSION_DAYS} days"),
+    ).fetchone()
+
+
 def current_user(lager_sid: Optional[str] = Cookie(None), db=Depends(get_db)):
-    user = None
-    if lager_sid:
-        user = db.execute(
-            "SELECT u.id, u.name, u.email, u.role FROM sessions s "
-            "JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.created_at > datetime('now', ?)",
-            (lager_sid, f"-{SESSION_DAYS} days"),
-        ).fetchone()
+    user = session_user(db, lager_sid)
     if user is None:
         raise HTTPException(401, "Nicht angemeldet")
     return user

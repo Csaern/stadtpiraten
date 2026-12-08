@@ -1,12 +1,12 @@
 // Einstieg: Anmeldung, Rahmen mit Navigation und Wechsel zwischen den Ansichten.
-import { S, reload, h, icon, fill, can, canManage, myHoldings, lowStock } from './core.js';
+import { S, reload, loginReturned, h, icon, fill, can, canManage, myHoldings, lowStock } from './core.js';
 import { viewBestand, viewMerkliste, viewMeine } from './views-user.js';
 import { viewPick } from './pick.js';
 import { viewAdmin, viewAssign } from './admin.js';
 import { viewStart } from './start.js';
 
 // Bei jeder Änderung am Frontend erhöhen; steht oben rechts neben dem Namen
-export const VERSION = '0.7.0';
+export const VERSION = '0.7.1';
 
 const root = document.getElementById('app');
 const routes = {
@@ -29,7 +29,8 @@ async function start() {
   if (!root.childElementCount) fill(root, h('main', { class: 'loading', role: 'status' }, h('p', { class: 'muted' }, 'Lager wird geladen')));
   try { await reload(); }
   catch (error) {
-    if (error.status === 401) return showLogin();
+    // Ohne Sitzung hat api() die Weiterleitung zur Anmeldung schon ausgelöst (einmal je Seitenaufruf)
+    if (error.status === 401) return fill(root, h('main', { class: 'loading', role: 'status' }, h('p', { class: 'muted' }, 'Weiter zur Anmeldung')));
     return fill(root, h('main', {}, h('h1', {}, 'Der Server antwortet nicht'),
       h('p', {}, error.network ? 'Es besteht keine Verbindung zum Server. Prüfe das WLAN und ob „python run.py“ noch läuft.' : 'Läuft „python run.py“ noch?'),
       h('button', { class: 'btn', type: 'button', onclick: start }, 'Erneut versuchen')));
@@ -37,7 +38,12 @@ async function start() {
   showShell();
 }
 
-// Angemeldet wird bei Microsoft: /auth/login leitet dorthin und kommt mit gesetzter Sitzung zurück
+// Kommt jemand mit „Zurück“ von Microsoft auf die Seite, die zur Anmeldung weitergeleitet hat, holt der
+// Browser sie aus dem Zwischenspeicher. Dann nicht noch einmal von selbst weiterleiten, sondern den Link zeigen.
+window.addEventListener('pageshow', (event) => { if (event.persisted && loginReturned()) showLogin(); });
+
+// Angemeldet wird bei Microsoft: /auth/login leitet dorthin und kommt mit gesetzter Sitzung zurück.
+// Im Normalfall leitet schon der Server dorthin, bevor diese Seite geladen ist.
 function showLogin() {
   cleanup?.(); cleanup = null; drawNav = () => {};
   const link = h('a', { class: 'btn block', href: '/auth/login' }, 'Mit Microsoft anmelden');
